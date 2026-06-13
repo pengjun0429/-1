@@ -100,15 +100,15 @@ function handleMessage(ws, msg) {
 }
 
 function handleRegister(ws, payload) {
-  const { node_id, node_name, ip_address, proxy, static_mode, group_id, platform, platform_version } = payload;
+  const { node_id, node_name, ip_address, proxy, static_mode, group_id, platform, platform_version, max_instances } = payload;
   if (!node_id) return send(ws, { type: 'error', payload: { message: 'node_id required' } });
-  const agent = AgentModel.register({ node_id, node_name, ip_address, proxy, static_mode, group_id, platform, platform_version });
+  const agent = AgentModel.register({ node_id, node_name, ip_address, proxy, static_mode, group_id, platform, platform_version, max_instances: max_instances || 1 });
   agentClients.set(node_id, ws);
   ws.nodeId = node_id;
   send(ws, { type: 'registered', payload: { node_id: agent.node_id } });
   processPendingTasks(ws, node_id);
-  broadcastToWeb({ type: 'AGENT_ONLINE', payload: { node_id, node_name, ip_address, platform } });
-  logger.info(`Agent registered: ${node_name} (${node_id}) ${platform || ''}`);
+  broadcastToWeb({ type: 'AGENT_ONLINE', payload: { node_id, node_name, ip_address, platform, max_instances: agent.max_instances } });
+  logger.info(`Agent registered: ${node_name} (${node_id}) ${platform || ''} instances=${agent.max_instances}`);
 }
 
 function handleHeartbeat(ws, payload) {

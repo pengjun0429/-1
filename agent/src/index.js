@@ -23,14 +23,29 @@ const SCREENSHOT_INTERVAL = 30000;
 const MONITOR_INTERVAL = 10000;
 const CRASH_DIALOG_CHECK_INTERVAL = 5000;
 
+const MAX_INSTANCES = parseInt(process.env.MAX_INSTANCES || '1', 10);
+
 let ws = null;
 let reconnectTimer = null;
-let currentTask = null;
-let currentRotation = null;
+let instances = [];
 let monitorInterval = null;
 let screenshotInterval = null;
 let crashDialogInterval = null;
 let pendingRotation = null;
+
+function getInstance(index) {
+  if (!instances[index]) instances[index] = { taskId: null, rotation: null, scriptAborter: null };
+  return instances[index];
+}
+
+function findFreeInstance() {
+  for (let i = 0; i < MAX_INSTANCES; i++) {
+    if (!getInstance(i).taskId) return i;
+  }
+  return -1;
+}
+
+function instanceCount() { return instances.filter(i => i && i.taskId).length; }
 
 function getIpAddress() {
   const ifaces = os.networkInterfaces();
@@ -88,11 +103,13 @@ function register() {
       group_id: AGENT_GROUP_ID,
       platform: platform.name,
       platform_version: platform.version,
+      max_instances: MAX_INSTANCES,
     },
   });
   console.log(`[Agent ${NODE_ID}] Registered as "${NODE_NAME}" (${platform.name})`);
   if (PROXY) console.log(`[Agent ${NODE_ID}] Proxy: ${PROXY}`);
   if (STATIC_MODE) console.log(`[Agent ${NODE_ID}] Static binding mode: ON`);
+  if (MAX_INSTANCES > 1) console.log(`[Agent ${NODE_ID}] Multi-instance: ${MAX_INSTANCES} slots`);
 }
 
 let heartbeatInterval = null;
@@ -148,12 +165,16 @@ function startCrashDialogWatcher() {
         console.log(`[Agent ${NODE_ID}] Crash dialog detected, dismissing...`);
         await screenshot.dismissCrashDialog(found);
         await new Promise(r => setTimeout(r, 2000));
-        if (currentTask) {
+        let crashedInstance = -1;
+        for (let i = 0; i < MAX_INSTANCES; i++) {
+          if (getInstance(i).taskId) { crashedInstance = i; break; }
+        }
+        if (crashedInstance >= 0) {
           send({
             type: MessageTypes.TASK_RESULT,
-            payload: { task_id: currentTask, stage: AgentStages.STAGE_CRASH_RECOVERY, success: false, error_message: 'Game crashed, initiating recovery' },
+            payload: { task_id: getInstance(crashedInstance).taskId, stage: AgentStages.STAGE_CRASH_RECOVERY, success: false, error_message: 'Game crashed, initiating recovery', instance_index: crashedInstance },
           });
-          currentTask = null;
+          getInstance(crashedInstance).taskId = null;
         }
         startFullRotationCycle();
       }
@@ -171,27 +192,32 @@ function send(data) {
   }
 }
 
-function reportStage(taskId, stage, success = true, errorMessage = null) {
+function reportStage(taskId, stage, success = true, errorMessage = null, instanceIndex = 0) {
   send({
     type: MessageTypes.TASK_RESULT,
-    payload: { task_id: taskId, stage, success, error_message: errorMessage },
+    payload: { task_id: taskId, stage, success, error_message: errorMessage, instance_index: instanceIndex },
   });
   console.log(`  [Stage] ${stage} ${success ? '✓' : '✗'}${errorMessage ? ' - ' + errorMessage : ''}`);
 }
 
 async function handleCommand(msg) {
   if (msg.type === MessageTypes.INJECT_AND_LAUNCH) {
-    if (currentTask) {
-      console.log(`[Agent ${NODE_ID}] Already executing task ${currentTask}, ignoring new command`);
+    const instanceIndex = msg.payload.instance_index != null ? msg.payload.instance_index : findFreeInstance();
+    if (instanceIndex < 0 || instanceIndex >= MAX_INSTANCES) {
+      console.log(`[Agent ${NODE_ID}] No free instance slot, rejecting task`);
+      send({ type: MessageTypes.TASK_RESULT, payload: { task_id: msg.payload.task_id, stage: AgentStages.STAGE_4_FAILED, success: false, error_message: 'No free instance slot', instance_index: -1 } });
       return;
     }
-    executeTask(msg.payload);
+    if (getInstance(instanceIndex).taskId) {
+      console.log(`[Agent ${NODE_ID}] Instance ${instanceIndex} busy with ${getInstance(instanceIndex).taskId}, ignoring`);
+      return;
+    }
+    executeTask(msg.payload, instanceIndex);
   }
   if (msg.type === MessageTypes.ROTATION_NEXT) {
     console.log(`[Agent ${NODE_ID}] Rotation: next account queued (idle ${Math.round((msg.payload.idle_before_ms || 0) / 1000)}s)`);
     pendingRotation = msg.payload;
-    // If currently idle waiting, it will pick this up
-    if (!currentTask) {
+    if (findFreeInstance() >= 0) {
       executeRotationCycle();
     }
   }
@@ -201,7 +227,6 @@ function startFullRotationCycle() {
   console.log(`[Agent ${NODE_ID}] Starting full rotation cycle (kill + clear cache + launch)`);
   killProcesses();
   clearGameCache();
-  // Wait a bit then check for rotation or pending tasks
   setTimeout(() => {
     if (pendingRotation) {
       executeRotationCycle();
@@ -218,16 +243,21 @@ async function executeRotationCycle() {
   const payload = pendingRotation;
   pendingRotation = null;
 
-  // Idle wait
+  const instanceIndex = findFreeInstance();
+  if (instanceIndex < 0) {
+    console.log(`[Agent ${NODE_ID}] No free instance for rotation`);
+    return;
+  }
+
   const idleMs = payload.idle_before_ms || 0;
   if (idleMs > 0) {
     const fakeTaskId = payload.task_id || `rotate-${Date.now()}`;
-    reportStage(fakeTaskId, AgentStages.STAGE_IDLE_WAIT, true, `等待 ${Math.round(idleMs / 1000)} 秒後換號`);
-    console.log(`[Agent ${NODE_ID}] Idle waiting ${Math.round(idleMs / 1000)}s before next account...`);
+    reportStage(fakeTaskId, AgentStages.STAGE_IDLE_WAIT, true, `等待 ${Math.round(idleMs / 1000)} 秒後換號`, instanceIndex);
+    console.log(`[Agent ${NODE_ID}] Instance ${instanceIndex}: idle waiting ${Math.round(idleMs / 1000)}s...`);
     await sleep(idleMs);
   }
 
-  await executeTask(payload);
+  await executeTask(payload, instanceIndex);
 }
 
 function sleep(ms) {
@@ -244,35 +274,35 @@ function getLauncherPath(platform) {
   return map[platform] || map['Garena'];
 }
 
-async function executeTask(payload) {
+async function executeTask(payload, instanceIndex = 0) {
   const { task_id, account_id, credential, launcher, script_name, login_platform } = payload;
-  currentTask = task_id;
+  const inst = getInstance(instanceIndex);
+  inst.taskId = task_id;
 
-  console.log(`\n[Agent ${NODE_ID}] Executing task ${task_id}`);
+  console.log(`\n[Agent ${NODE_ID}] Instance ${instanceIndex}: executing task ${task_id}`);
   console.log(`  Account: ${account_id}`);
   console.log(`  Platform: ${login_platform || 'Garena'}`);
   console.log(`  Script:  ${script_name || 'default'}`);
 
   try {
-    reportStage(task_id, AgentStages.STAGE_1_KILL_PROCESS);
+    reportStage(task_id, AgentStages.STAGE_1_KILL_PROCESS, true, null, instanceIndex);
     const killResults = killProcesses();
     console.log(`  Process cleanup: ${killResults.some(r => r.killed) ? 'killed' : 'none found'}`);
 
-    // Clear game cache if rotation requested it
     if (payload.clear_cache) {
-      reportStage(task_id, AgentStages.STAGE_CLEAR_CACHE);
+      reportStage(task_id, AgentStages.STAGE_CLEAR_CACHE, true, null, instanceIndex);
       const cacheResult = clearGameCache();
       console.log(`  Cache cleared: ${JSON.stringify(cacheResult)}`);
       send({
         type: MessageTypes.CLEAR_CACHE,
-        payload: { node_id: NODE_ID, result: cacheResult.cleared ? 'ok' : 'none' },
+        payload: { node_id: NODE_ID, instance_index: instanceIndex, result: cacheResult.cleared ? 'ok' : 'none' },
       });
     }
 
-    reportStage(task_id, AgentStages.STAGE_ROTATING, true, payload.in_game_name ? `換號至 ${payload.in_game_name}` : null);
+    reportStage(task_id, AgentStages.STAGE_ROTATING, true, payload.in_game_name ? `換號至 ${payload.in_game_name}` : null, instanceIndex);
 
     if (!STATIC_MODE && credential) {
-      reportStage(task_id, AgentStages.STAGE_2_INJECTING);
+      reportStage(task_id, AgentStages.STAGE_2_INJECTING, true, null, instanceIndex);
       const result = inject(credential.storage_type, credential.target_path, credential.credential_blob);
       console.log(`  Injected: ${JSON.stringify(result)}`);
     } else if (STATIC_MODE) {
@@ -281,7 +311,7 @@ async function executeTask(payload) {
       console.log('  No credential data, skipping injection');
     }
 
-    reportStage(task_id, AgentStages.STAGE_3_LAUNCHING);
+    reportStage(task_id, AgentStages.STAGE_3_LAUNCHING, true, null, instanceIndex);
     const launchPath = launcher && launcher.path
       ? launcher.path
       : getLauncherPath(login_platform);
@@ -296,7 +326,7 @@ async function executeTask(payload) {
     } catch (e) {}
 
     if (script_name) {
-      reportStage(task_id, AgentStages.STAGE_3_SCRIPT);
+      reportStage(task_id, AgentStages.STAGE_3_SCRIPT, true, null, instanceIndex);
       console.log(`  Running script: ${script_name}`);
       const scriptConfig = {
         map: payload.map || 'zero_dam',
@@ -317,31 +347,34 @@ async function executeTask(payload) {
       console.log('  No script specified, skipping');
     }
 
-    reportStage(task_id, AgentStages.STAGE_4_SUCCESS, true, null, payload.earnings || 0);
+    reportStage(task_id, AgentStages.STAGE_4_SUCCESS, true, null, payload.earnings || 0, instanceIndex);
 
   } catch (err) {
-    console.error(`[Agent ${NODE_ID}] Task failed: ${err.message}`);
-    reportStage(task_id, AgentStages.STAGE_4_FAILED, false, err.message);
+    console.error(`[Agent ${NODE_ID}] Instance ${instanceIndex}: task failed: ${err.message}`);
+    reportStage(task_id, AgentStages.STAGE_4_FAILED, false, err.message, instanceIndex);
   } finally {
-    currentTask = null;
+    inst.taskId = null;
   }
 }
 
 setScriptSend((stage, success, message) => {
-  if (currentTask) {
-    reportStage(currentTask, stage, success, message);
+  for (let i = 0; i < MAX_INSTANCES; i++) {
+    if (getInstance(i).taskId) {
+      reportStage(getInstance(i).taskId, stage, success, message, i);
+    }
   }
 });
 
 console.log(`========================================`);
-console.log(` Delta Automation Agent v2.0`);
-console.log(` Node ID:    ${NODE_ID}`);
-console.log(` Node Name:  ${NODE_NAME}`);
-console.log(` Server:     ${WS_URL}`);
-console.log(` Platform:   ${getPlatform().name} ${getPlatform().version}`);
-console.log(` Proxy:      ${PROXY || 'none'}`);
-console.log(` StaticMode: ${STATIC_MODE ? 'ON' : 'OFF'}`);
-console.log(`========================================`);
+ console.log(` Delta Automation Agent v2.0`);
+ console.log(` Node ID:    ${NODE_ID}`);
+ console.log(` Node Name:  ${NODE_NAME}`);
+ console.log(` Server:     ${WS_URL}`);
+ console.log(` Platform:   ${getPlatform().name} ${getPlatform().version}`);
+ console.log(` Proxy:      ${PROXY || 'none'}`);
+ console.log(` StaticMode: ${STATIC_MODE ? 'ON' : 'OFF'}`);
+ console.log(` Instances:  ${MAX_INSTANCES}`);
+ console.log(`========================================`);
 
 connect();
 

@@ -137,7 +137,7 @@ const CredentialModel = {
 const AgentModel = {
   list() { return load().agents.sort((a, b) => b.created_at.localeCompare(a.created_at)); },
   getById(nodeId) { return load().agents.find(a => a.node_id === nodeId) || null; },
-  register({ node_id, node_name, ip_address, proxy, static_mode, group_id, platform, platform_version }) {
+  register({ node_id, node_name, ip_address, proxy, static_mode, group_id, platform, platform_version, max_instances }) {
     const data = load();
     let agent = data.agents.find(a => a.node_id === node_id);
     if (agent) {
@@ -147,9 +147,11 @@ const AgentModel = {
       if (group_id !== undefined) agent.group_id = group_id;
       if (platform !== undefined) agent.platform = platform;
       if (platform_version !== undefined) agent.platform_version = platform_version;
+      if (max_instances !== undefined) agent.max_instances = max_instances;
     } else {
       agent = { node_id, node_name, ip_address, proxy: proxy || null, static_mode: static_mode || false,
         group_id: group_id || null, platform: platform || 'unknown', platform_version: platform_version || '',
+        max_instances: max_instances || 1,
         status: 'ONLINE', last_heartbeat: now(), cpu_usage: 0, memory_usage: 0, screenshot: null, created_at: now() };
       data.agents.push(agent);
     }
@@ -184,6 +186,11 @@ const AgentModel = {
     if (count > 0) { save(data); logger.warn(`Auto-offlined ${count} stale agents`); }
   },
   setStatus(nodeId, status) { const data = load(); const a = data.agents.find(x => x.node_id === nodeId); if (a) { a.status = status; save(data); } },
+  getActiveInstanceCount(nodeId) {
+    const data = load();
+    const tasks = data.task_queue.filter(t => t.node_id === nodeId && (t.status === 'IN_PROGRESS' || t.status === 'PENDING'));
+    return tasks.length;
+  },
   setBusy(nodeId) { const data = load(); const a = data.agents.find(x => x.node_id === nodeId); if (a) { a.status = 'BUSY'; save(data); } },
   releaseBusy(nodeId) { const data = load(); const a = data.agents.find(x => x.node_id === nodeId); if (a) { a.status = 'ONLINE'; save(data); } },
   setOffline(nodeId) { const data = load(); const a = data.agents.find(x => x.node_id === nodeId); if (a) { a.status = 'OFFLINE'; save(data); } },

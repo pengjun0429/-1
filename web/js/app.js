@@ -352,7 +352,7 @@ function renderNodes() {
       <div class="cell cell-script">${isBusy ? 'farm.js' : '-'}</div>
       <div class="cell cell-cpu">${cpu != null ? `<span class="cpu-bar"><span class="cpu-bar-fill" style="display:block;width:${Math.min(cpu,100)}%;background:${cpu > 80 ? '#ef4444' : cpu > 50 ? '#eab308' : '#48BB78'}"></span></span> ${cpu}%` : '-'}</div>
       <div class="cell cell-platform">${esc(n.platform || '')}</div>
-      <div class="cell cell-action">${isBusy ? `<span style="color:#ECC94B;font-size:9px">🔒 忙碌中</span>` : `<span style="color:#4b5563;font-size:9px">${n.status === 'ONLINE' ? '線上' : '離線'}</span>`}</div>
+      <div class="cell cell-action">${isBusy ? `<span style="color:#ECC94B;font-size:9px">🔒 忙碌中</span>` : n.max_instances > 1 ? `<span style="color:#6b7280;font-size:9px">${n.max_instances} 實例</span>` : `<span style="color:#4b5563;font-size:9px">${n.status === 'ONLINE' ? '線上' : '離線'}</span>`}</div>
     </div>`;
   }).join('');
 }
