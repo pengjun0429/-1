@@ -59,12 +59,12 @@
       <div class="summary-block block-red" id="sumError">異常數: 0 處</div>
     </div>
     <div class="top-bar-right">
-      <span id="refreshTime" style="font-size:9px;color:#4b5563;margin-right:4px"></span>
+      <span id="refreshTime" class="refresh-time"></span>
       <span class="ws-status" id="wsStatus">
-        <span class="dot" id="wsDot"></span>
+        <span class="status-dot dot-offline" id="wsDot"></span>
         <span id="wsLabel">離線</span>
       </span>
-      <span id="userLabel" style="font-size:11px;color:#9ca3af;margin:0 8px"></span>
+      <span id="userLabel" class="user-label"></span>
       <button class="btn btn-tiny" onclick="handleLogout()">登出</button>
     </div>
   </div>
@@ -99,15 +99,13 @@
       </button>
     </div>
     <div class="sidebar-footer">
-      <div style="display:flex;flex-direction:column;width:100%">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-          <span id="sidebarUser" style="font-size:11px;color:#6b7280"></span>
-          <button class="btn btn-tiny" onclick="handleLogout()">登出</button>
-        </div>
-        <div style="display:flex;gap:4px">
-          <button class="btn btn-tiny" onclick="refresh()" style="flex:1;justify-content:center" title="重新整理">⟳</button>
-          <button class="btn btn-tiny" onclick="emergencyStopAll()" style="flex:1;justify-content:center;border-color:#3b1a1a;color:#ef4444" title="緊急停止全部任務">■</button>
-        </div>
+      <div class="sidebar-footer-inner">
+        <span id="sidebarUser"></span>
+        <button class="btn btn-tiny" onclick="handleLogout()">登出</button>
+      </div>
+      <div class="sidebar-footer-actions">
+        <button class="btn btn-tiny" onclick="refresh()" title="重新整理">⟳ 重新整理</button>
+        <button class="btn btn-tiny" onclick="emergencyStopAll()" title="緊急停止全部任務">■ 停止</button>
       </div>
     </div>
   </div>

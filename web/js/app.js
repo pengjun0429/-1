@@ -205,8 +205,8 @@ function connectWS() {
   const labelEl = document.getElementById('wsLabel');
   if (ws) try { ws.close(); } catch(e) {}
   ws = new WebSocket(WS_URL);
-  ws.onopen = () => { dotEl.className = 'dot dot-online'; labelEl.textContent = '已連線'; };
-  ws.onclose = () => { dotEl.className = 'dot dot-offline'; labelEl.textContent = '離線'; setTimeout(connectWS, 5000); };
+  ws.onopen = () => { dotEl.className = 'status-dot dot-online'; labelEl.textContent = '已連線'; };
+  ws.onclose = () => { dotEl.className = 'status-dot dot-offline'; labelEl.textContent = '離線'; setTimeout(connectWS, 5000); };
   ws.onerror = () => {};
   ws.onmessage = (e) => {
     try { const msg = JSON.parse(e.data); onWSMessage(msg); } catch(_) {}
@@ -391,15 +391,15 @@ function renderAccounts() {
     const g = groups.find(gr => gr.id === a.group_id);
     const canLogin = a.current_status === 'READY' || a.current_status === 'IN_GAME';
     return `<tr>
-      <td><strong style="color:#e5e7eb">${esc(a.in_game_name)}</strong></td>
+      <td><strong>${esc(a.in_game_name)}</strong></td>
       <td>${esc(a.login_platform || '-')}</td>
       <td><span class="status-tag tag-${(a.current_status||'').toLowerCase()}">${esc(a.current_status || 'UNKNOWN')}</span></td>
-      <td style="color:#6b7280">${g ? esc(g.name) : '-'}</td>
-      <td style="color:#6b7280">${agent ? esc(agent.node_name) : '-'}</td>
-      <td style="color:#6b7280">${a.total_matches || 0} / ${a.total_earnings ? '$' + a.total_earnings : '-'}</td>
+      <td class="muted">${g ? esc(g.name) : '-'}</td>
+      <td class="muted">${agent ? esc(agent.node_name) : '-'}</td>
+      <td class="muted">${a.total_matches || 0} / ${a.total_earnings ? '$' + a.total_earnings : '-'}</td>
       <td><button class="btn btn-sm" onclick="showCredentialModal('${a.account_id}')">管理</button></td>
-      <td><button class="btn btn-sm" style="border-color:#0d2818;color:#22c55e" onclick="showLoginFlow('${a.account_id}')" ${!canLogin ? 'disabled style="opacity:0.4"' : ''}>登入</button></td>
-      <td><button class="btn btn-sm" style="border-color:#3b1a1a;color:#ef4444" onclick="deleteAccount('${a.account_id}','${esc(a.in_game_name)}')">刪除</button></td>
+      <td><button class="btn btn-sm btn-login" onclick="showLoginFlow('${a.account_id}')" ${!canLogin ? 'disabled style="opacity:0.5"' : ''}>登入</button></td>
+      <td><button class="btn btn-sm btn-delete" onclick="deleteAccount('${a.account_id}','${esc(a.in_game_name)}')">刪除</button></td>
     </tr>`;
   }).join('');
 }
@@ -454,14 +454,14 @@ function showCredentialModal(accountId) {
     const psCmd = `.\\capture-credential.ps1 -ServerUrl "${serverUrl}" -AccountName "${name}" -ApiToken "${apiToken}"`;
 
     showModal(has ? `✅ ${name} - 憑證已設定` : `設定 ${name} 的憑證`, `
-      <div style="background:#0f172a;border:1px solid #1e293b;padding:12px;margin-bottom:12px">
-        <div style="font-size:11px;color:#e2e8f0;margin-bottom:6px;font-weight:600">📋 方法一：一鍵上傳（推薦）</div>
-        <p style="font-size:10px;color:#94a3b8;margin-bottom:6px">在遊戲 PC 上開啟 PowerShell，貼上執行：</p>
-        <div style="background:#020617;border:1px solid #1e293b;padding:8px;font-size:10px;font-family:monospace;color:#22d3ee;word-break:break-all;margin-bottom:6px;line-height:1.6">${psCmd}</div>
+      <div class="cred-section">
+        <div class="cred-section-title">📋 方法一：一鍵上傳（推薦）</div>
+        <p class="cred-section-desc">在遊戲 PC 上開啟 PowerShell，貼上執行：</p>
+        <div class="cred-code">${psCmd}</div>
         <button class="btn btn-sm" onclick="navigator.clipboard.writeText('${psCmd.replace(/\\/g,'\\\\').replace(/'/g,"\\'")}').then(()=>addBatchLog('✅ 指令已複製'))">📋 複製指令</button>
       </div>
-      <div style="background:#0f172a;border:1px solid #1e293b;padding:12px;margin-bottom:12px">
-        <div style="font-size:11px;color:#e2e8f0;margin-bottom:6px;font-weight:600">🔧 方法二：手動設定</div>
+      <div class="cred-section">
+        <div class="cred-section-title">🔧 方法二：手動設定</div>
         <div class="form-group"><label>儲存類型</label>
           <select id="f-stype"><option value="FILE" ${has && cred.storage_type === 'FILE' ? 'selected' : ''}>FILE (檔案)</option>
           <option value="REGISTRY" ${has && cred.storage_type === 'REGISTRY' ? 'selected' : ''}>REGISTRY (註冊表)</option></select>
@@ -477,7 +477,7 @@ function showCredentialModal(accountId) {
           ${has ? `<button class="btn" style="border-color:#3b1a1a;color:#ef4444" onclick="if(confirm('清除憑證？'))deleteCredential('${accountId}')">清除</button>` : ''}
         </div>
       </div>
-      ${has ? `<p style="font-size:10px;color:#22c55e">✅ 已設有憑證 (${cred.last_captured_at ? '更新: '+cred.last_captured_at : ''})</p>` : ''}
+      ${has ? `<p class="cred-has-cred">✅ 已設有憑證 (${cred.last_captured_at ? '更新: '+cred.last_captured_at : ''})</p>` : ''}
     `);
   });
 }
@@ -512,15 +512,15 @@ function renderTasks() {
   if (filter) list = tasks.filter(t => t.status === filter);
   const recent = list.slice(0, 100);
   body.innerHTML = recent.map(t => `<tr>
-    <td style="color:#6b7280;font-family:monospace;font-size:9px">${t.task_id.slice(0,8)}</td>
+    <td class="task-id">${t.task_id.slice(0,8)}</td>
     <td>${esc(t.in_game_name || t.account_id ? t.account_id.slice(0,8) : '-')}</td>
     <td>${esc(t.node_name || '-')}</td>
-    <td style="color:#9ca3af">${esc(t.script_name || '-')}</td>
-    <td style="color:#6b7280;font-size:10px">${esc(t.map || '-')}</td>
+    <td class="muted">${esc(t.script_name || '-')}</td>
+    <td class="muted-sm">${esc(t.map || '-')}</td>
     <td><span class="status-tag tag-${(t.status||'').toLowerCase()}">${esc(t.status)}</span></td>
-    <td style="color:#22c55e;font-size:10px">${t.earnings != null ? '$' + t.earnings : ''}</td>
-    <td style="color:#ef4444;font-size:10px;max-width:120px;overflow:hidden">${esc(t.error_message || '')}</td>
-    <td style="color:#6b7280;font-size:9px">${t.created_at ? t.created_at.slice(5,16) : '-'}</td>
+    <td class="col-earnings">${t.earnings != null ? '$' + t.earnings : ''}</td>
+    <td class="col-error">${esc(t.error_message || '')}</td>
+    <td class="col-time">${t.created_at ? t.created_at.slice(5,16) : '-'}</td>
   </tr>`).join('');
   document.getElementById('taskCount').textContent = tasks.length;
 }
@@ -645,7 +645,7 @@ function showNodeDetail(nodeId) {
   ).join('') || '<div class="log-line">尚無任務記錄</div>';
 
   showModal('設備詳細', `
-    ${screenshot ? `<img src="${esc(screenshot)}" class="screenshot-view" onclick="window.open(this.src)" style="cursor:pointer">` : ''}
+    ${screenshot ? `<img src="${esc(screenshot)}" class="screenshot-view screenshot-clickable" onclick="window.open(this.src)">` : ''}
     <div class="detail-grid">
       <div class="detail-item"><div class="detail-label">設備</div><div class="detail-value">${esc(n.node_name)}</div></div>
       <div class="detail-item"><div class="detail-label">狀態</div><div class="detail-value"><span class="status-tag tag-${(n.status||'').toLowerCase()}">${esc(n.status)}</span></div></div>
@@ -712,7 +712,7 @@ function renderRotations() {
         <div class="rotation-actions">
           <button class="btn btn-sm" onclick="toggleRotation('${r.rotation_id}')">${r.enabled ? '⏸ 暫停' : '▶ 啟用'}</button>
           <button class="btn btn-sm" onclick="editRotation('${r.rotation_id}')">編輯</button>
-          <button class="btn btn-sm" style="border-color:#3b1a1a;color:#ef4444" onclick="deleteRotation('${r.rotation_id}')">刪除</button>
+          <button class="btn btn-sm btn-delete" onclick="deleteRotation('${r.rotation_id}')">刪除</button>
         </div>
       </div>`;
     }).join('');
@@ -733,12 +733,12 @@ function showAddRotation() {
       <div class="form-group"><label>最多休息(秒)</label><input id="rf-idle-max" type="number" value="480" min="0"></div>
     </div>
     <div class="form-group"><label>排程時段（選填）</label>
-      <div style="display:flex;gap:6px;align-items:center;font-size:10px;color:#6b7280">
-        <input id="rf-sched-start" type="time" style="flex:1;background:#0a0a0a;border:1px solid #1f1f1f;color:#d1d5db;padding:4px"> 至
-        <input id="rf-sched-end" type="time" style="flex:1;background:#0a0a0a;border:1px solid #1f1f1f;color:#d1d5db;padding:4px">
+      <div class="time-range">
+        <input id="rf-sched-start" type="time" class="time-input"> 至
+        <input id="rf-sched-end" type="time" class="time-input">
       </div>
     </div>
-    <div class="form-group"><label>執行日</label><div style="display:flex;gap:6px;flex-wrap:wrap">${dayOpts}</div></div>
+    <div class="form-group"><label>執行日</label><div class="day-options">${dayOpts}</div></div>
     <div class="form-actions">
       <button class="btn" onclick="closeModal()">取消</button>
       <button class="btn btn-primary" onclick="submitRotation()">建立</button>
@@ -799,12 +799,12 @@ function editRotation(rotationId) {
         <div class="form-group"><label>最多休息(秒)</label><input id="rf-idle-max" type="number" value="${r.idle_max_sec}" min="0"></div>
       </div>
       <div class="form-group"><label>排程時段（選填）</label>
-        <div style="display:flex;gap:6px;align-items:center;font-size:10px;color:#6b7280">
-          <input id="rf-sched-start" type="time" value="${r.schedule_start || ''}" style="flex:1;background:#0a0a0a;border:1px solid #1f1f1f;color:#d1d5db;padding:4px"> 至
-          <input id="rf-sched-end" type="time" value="${r.schedule_end || ''}" style="flex:1;background:#0a0a0a;border:1px solid #1f1f1f;color:#d1d5db;padding:4px">
+        <div class="time-range">
+          <input id="rf-sched-start" type="time" value="${r.schedule_start || ''}" class="time-input"> 至
+          <input id="rf-sched-end" type="time" value="${r.schedule_end || ''}" class="time-input">
         </div>
       </div>
-      <div class="form-group"><label>執行日</label><div style="display:flex;gap:6px;flex-wrap:wrap">${dayOpts}</div></div>
+      <div class="form-group"><label>執行日</label><div class="day-options">${dayOpts}</div></div>
       <div class="form-actions">
         <button class="btn" onclick="closeModal()">取消</button>
         <button class="btn btn-primary" onclick="updateRotation('${rotationId}')">儲存</button>
@@ -1021,8 +1021,8 @@ async function showLoginFlow(accountId) {
     hasCred = cred.has_credential;
   } catch(e) {}
   if (!hasCred) {
-    showModal('憑證缺失', `<p style="color:#eab308;margin-bottom:8px">⚠ 此帳號尚未設定憑證</p>
-      <p style="color:#6b7280;font-size:11px">請先點擊「管理」按鈕，輸入憑證資料後再進行連線登入。</p>
+      showModal('憑證缺失', `<p class="cred-missing-warning">⚠ 此帳號尚未設定憑證</p>
+        <p class="cred-missing-desc">請先點擊「管理」按鈕，輸入憑證資料後再進行連線登入。</p>
       <div class="form-actions"><button class="btn" onclick="closeModal()">關閉</button>
       <button class="btn btn-primary" onclick="closeModal();showCredentialModal('${accountId}')">前往設定憑證</button></div>`);
     return;
@@ -1037,7 +1037,7 @@ async function showLoginFlow(accountId) {
   const availableNodes = onlineNodes.filter(n => !acct.assigned_node_id || n.node_id === acct.assigned_node_id);
 
   if (availableNodes.length === 0 && onlineNodes.length === 0) {
-    showModal('無可用設備', '<p style="color:#ef4444">沒有在線設備可供登入</p><div class="form-actions"><button class="btn" onclick="closeModal()">關閉</button></div>');
+    showModal('無可用設備', '<p class="no-device-warn">沒有在線設備可供登入</p><div class="form-actions"><button class="btn" onclick="closeModal()">關閉</button></div>');
     return;
   }
 
@@ -1047,7 +1047,7 @@ async function showLoginFlow(accountId) {
     return `<option value="${n.node_id}" ${isBound ? 'selected' : ''}>${esc(n.node_name)} ${isBound ? '(已綁定)' : ''}</option>`;
   }).join('');
 
-  const busyNote = busyNodes.length > 0 ? `<p style="font-size:9px;color:#eab308;margin-top:4px">⚠ ${busyNodes.length} 台設備忙碌中，僅顯示空閒設備</p>` : '';
+  const busyNote = busyNodes.length > 0 ? `<p class="busy-note">⚠ ${busyNodes.length} 台設備忙碌中，僅顯示空閒設備</p>` : '';
 
   showModal(`連線登入 — ${esc(acct.in_game_name)}`, `
     <div class="form-group"><label>選擇目標設備</label>
@@ -1161,8 +1161,8 @@ function updateLoginProgress(stageKey, success, errorMessage, earnings) {
     document.getElementById('loginModalActions').style.display = 'flex';
     document.getElementById('loginResult').style.display = 'block';
     document.getElementById('loginResult').innerHTML =
-      `<div style="padding:6px;background:#0a0a0a;border:1px solid #1f1f1f">
-        ${success === false ? `<span style="color:#ef4444">❌ ${esc(errorMessage || '連線失敗')}</span>` : `<span style="color:#22c55e">✅ 連線成功${earnings ? ', 收益 $' + earnings : ''}</span>`}
+      `<div class="login-result-box">
+        ${success === false ? `<span class="login-result-fail">❌ ${esc(errorMessage || '連線失敗')}</span>` : `<span class="login-result-ok">✅ 連線成功${earnings ? ', 收益 $' + earnings : ''}</span>`}
       </div>`;
     if (success !== false) activeLoginTaskId = null;
     refresh();
