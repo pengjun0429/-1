@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: delta-console
+    env: node
+    rootDir: server
+    buildCommand: npm install
+    startCommand: node src/index.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: JWT_SECRET
+        generateValue: true
+      - key: API_TOKEN
+        generateValue: true
+      - key: INVITE_CODE
+        value: DELTA_INVITE_2026
+      - key: MAX_INSTANCES
+        value: "1"
