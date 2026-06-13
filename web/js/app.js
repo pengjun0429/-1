@@ -8,6 +8,7 @@ let tasks = [];
 let groups = [];
 let matrixPairs = {};
 let selectedNodes = new Set();
+let selectedAccounts = new Set();
 let ws = null;
 let authToken = null;
 
@@ -384,24 +385,197 @@ function selectReady() { nodes.filter(n => n.status === 'ONLINE').forEach(n => s
 function renderAccounts() {
   const body = document.getElementById('accountsBody');
   const filterReady = document.getElementById('filterReadyOnly')?.checked;
+  const searchQ = (document.getElementById('accountSearch')?.value || '').trim().toLowerCase();
   let list = accounts;
-  if (filterReady) list = accounts.filter(a => a.current_status === 'READY');
+  if (filterReady) list = list.filter(a => a.current_status === 'READY');
+  if (searchQ) list = list.filter(a =>
+    a.in_game_name.toLowerCase().includes(searchQ) ||
+    (a.notes && a.notes.toLowerCase().includes(searchQ)) ||
+    (a.tags && a.tags.some(t => t.toLowerCase().includes(searchQ)))
+  );
+
+  const btnBatchDel = document.getElementById('btnBatchDelAcc');
+  btnBatchDel.style.display = selectedAccounts.size > 0 ? 'inline-flex' : 'none';
+  document.getElementById('accountSelectAll').checked = selectedAccounts.size > 0 && selectedAccounts.size === list.length;
+
   body.innerHTML = list.map(a => {
     const agent = a.assigned_node_id ? nodes.find(n => n.node_id === a.assigned_node_id) : null;
     const g = groups.find(gr => gr.id === a.group_id);
     const canLogin = a.current_status === 'READY' || a.current_status === 'IN_GAME';
-    return `<tr>
-      <td><strong>${esc(a.in_game_name)}</strong></td>
+    const isSelected = selectedAccounts.has(a.account_id);
+    const statusClass = (a.current_status || '').toLowerCase();
+    const hasNotes = a.notes && a.notes.length > 0;
+    const hasError = a.last_error && a.last_error.length > 0;
+    const tags = a.tags && a.tags.length > 0 ? a.tags : [];
+    return `<tr class="${isSelected ? 'selected-row' : ''}">
+      <td><input type="checkbox" ${isSelected ? 'checked' : ''} onchange="toggleAccountSelect('${a.account_id}')"></td>
+      <td><strong style="cursor:pointer" onclick="showAccountDetail('${a.account_id}')">${esc(a.in_game_name)}</strong>
+        ${hasNotes ? `<span class="account-notes-tag" title="${esc(a.notes)}">📝</span>` : ''}
+        ${hasError ? `<span class="account-notes-tag account-error-tip" title="${esc(a.last_error)}">⚠ ${esc(a.last_error.slice(0, 30))}</span>` : ''}
+        ${tags.map(t => `<span class="account-notes-tag">${esc(t)}</span>`).join('')}
+      </td>
       <td>${esc(a.login_platform || '-')}</td>
-      <td><span class="status-tag tag-${(a.current_status||'').toLowerCase()}">${esc(a.current_status || 'UNKNOWN')}</span></td>
+      <td><span class="status-tag tag-${statusClass}">${esc(a.current_status || 'UNKNOWN')}</span></td>
       <td class="muted">${g ? esc(g.name) : '-'}</td>
       <td class="muted">${agent ? esc(agent.node_name) : '-'}</td>
       <td class="muted">${a.total_matches || 0} / ${a.total_earnings ? '$' + a.total_earnings : '-'}</td>
       <td><button class="btn btn-sm" onclick="showCredentialModal('${a.account_id}')">管理</button></td>
-      <td><button class="btn btn-sm btn-login" onclick="showLoginFlow('${a.account_id}')" ${!canLogin ? 'disabled style="opacity:0.5"' : ''}>登入</button></td>
-      <td><button class="btn btn-sm btn-delete" onclick="deleteAccount('${a.account_id}','${esc(a.in_game_name)}')">刪除</button></td>
+      <td>
+        <button class="btn btn-sm btn-login" onclick="showLoginFlow('${a.account_id}')" ${!canLogin ? 'disabled style="opacity:0.5"' : ''}>登入</button>
+        <button class="btn btn-sm" onclick="showEditAccount('${a.account_id}')">編輯</button>
+        <button class="btn btn-sm" onclick="showAccountStatus('${a.account_id}')">狀態</button>
+        <button class="btn btn-sm btn-delete" onclick="deleteAccount('${a.account_id}','${esc(a.in_game_name)}')">刪除</button>
+      </td>
     </tr>`;
   }).join('');
+  document.getElementById('accountStatusBar').textContent = `共 ${list.length} 筆${searchQ ? ` (篩選自 ${accounts.length})` : ''}`;
+}
+
+function toggleAccountSelect(accountId) {
+  if (selectedAccounts.has(accountId)) selectedAccounts.delete(accountId);
+  else selectedAccounts.add(accountId);
+  renderAccounts();
+}
+
+function toggleSelectAllAccounts(checked) {
+  const list = getFilteredAccountList();
+  if (checked) list.forEach(a => selectedAccounts.add(a.account_id));
+  else selectedAccounts.clear();
+  renderAccounts();
+}
+
+function getFilteredAccountList() {
+  const filterReady = document.getElementById('filterReadyOnly')?.checked;
+  const searchQ = (document.getElementById('accountSearch')?.value || '').trim().toLowerCase();
+  let list = accounts;
+  if (filterReady) list = list.filter(a => a.current_status === 'READY');
+  if (searchQ) list = list.filter(a =>
+    a.in_game_name.toLowerCase().includes(searchQ) ||
+    (a.notes && a.notes.toLowerCase().includes(searchQ)) ||
+    (a.tags && a.tags.some(t => t.toLowerCase().includes(searchQ)))
+  );
+  return list;
+}
+
+async function batchDeleteAccounts() {
+  const ids = [...selectedAccounts];
+  if (ids.length === 0) return;
+  if (!confirm(`確定刪除 ${ids.length} 個帳號？遊戲中的帳號將被跳過。`)) return;
+  try {
+    const result = await api('POST', '/accounts/batch-delete', { account_ids: ids });
+    selectedAccounts.clear();
+    addBatchLog(`批量刪除: ${result.deleted} 成功, ${result.skipped} 跳過`);
+    refresh();
+  } catch(e) { addBatchLog(`批量刪除失敗: ${e.message}`); }
+}
+
+function showEditAccount(accountId) {
+  const a = accounts.find(x => x.account_id === accountId);
+  if (!a) return;
+  const groupOpts = groups.map(g => `<option value="${g.id}" ${g.id === a.group_id ? 'selected' : ''}>${esc(g.name)}</option>`).join('');
+  showModal('編輯帳號', `
+    <input type="hidden" id="ef-id" value="${accountId}">
+    <div class="form-group"><label>角色暱稱</label><input id="ef-name" value="${esc(a.in_game_name)}"></div>
+    <div class="form-group"><label>登入平台</label>
+      <select id="ef-platform">
+        <option value="Garena" ${a.login_platform === 'Garena' ? 'selected' : ''}>Garena</option>
+        <option value="Level Infinite" ${a.login_platform === 'Level Infinite' ? 'selected' : ''}>Level Infinite</option>
+        <option value="Steam" ${a.login_platform === 'Steam' ? 'selected' : ''}>Steam</option>
+        <option value="Epic Games" ${a.login_platform === 'Epic Games' ? 'selected' : ''}>Epic Games</option>
+      </select>
+    </div>
+    <div class="form-group"><label>帳號群組</label><select id="ef-group"><option value="">未分組</option>${groupOpts}</select></div>
+    <div class="form-group"><label>備註</label><textarea id="ef-notes" rows="2" placeholder="備註資訊...">${esc(a.notes || '')}</textarea></div>
+    <div class="form-group"><label>標籤（逗號分隔）</label><input id="ef-tags" value="${esc((a.tags || []).join(','))}" placeholder="tag1,tag2"></div>
+    <div class="form-actions">
+      <button class="btn" onclick="closeModal()">取消</button>
+      <button class="btn btn-primary" onclick="submitEditAccount()">儲存</button>
+    </div>
+  `);
+}
+
+async function submitEditAccount() {
+  const id = document.getElementById('ef-id').value;
+  const name = document.getElementById('ef-name').value.trim();
+  if (!name) return;
+  const tagsStr = document.getElementById('ef-tags').value.trim();
+  const tags = tagsStr ? tagsStr.split(',').map(t => t.trim()).filter(Boolean) : [];
+  try {
+    await api('PUT', `/accounts/${id}`, {
+      in_game_name: name,
+      login_platform: document.getElementById('ef-platform').value,
+      group_id: document.getElementById('ef-group').value || undefined,
+      notes: document.getElementById('ef-notes').value.trim(),
+      tags,
+    });
+    closeModal(); addBatchLog(`帳號 ${name} 已更新`); refresh();
+  } catch(e) { addBatchLog(`更新失敗: ${e.message}`); }
+}
+
+function showAccountDetail(accountId) {
+  const a = accounts.find(x => x.account_id === accountId);
+  if (!a) return;
+  api('GET', `/accounts/${accountId}`).then(full => {
+    const agent = a.assigned_node_id ? nodes.find(n => n.node_id === a.assigned_node_id) : null;
+    const g = groups.find(gr => gr.id === a.group_id);
+    const accountTasks = tasks.filter(t => t.account_id === accountId).slice(-20);
+    const lastTasks = accountTasks.length > 0 ? accountTasks.sort((x, y) => y.created_at.localeCompare(x.created_at)).slice(0, 10) : [];
+    const tagHtml = (a.tags && a.tags.length) ? a.tags.map(t => `<span class="account-notes-tag">${esc(t)}</span>`).join(' ') : '-';
+    showModal(`📋 ${esc(a.in_game_name)} - 詳細資訊`, `
+      <div class="acc-detail-grid">
+        <div class="acc-detail-item"><label>角色</label><span>${esc(a.in_game_name)}</span></div>
+        <div class="acc-detail-item"><label>平台</label><span>${esc(a.login_platform || '-')}</span></div>
+        <div class="acc-detail-item"><label>狀態</label><span><span class="status-tag tag-${(a.current_status||'').toLowerCase()}">${esc(a.current_status)}</span></span></div>
+        <div class="acc-detail-item"><label>群組</label><span>${g ? esc(g.name) : '-'}</span></div>
+        <div class="acc-detail-item"><label>設備</label><span>${agent ? esc(agent.node_name) : '-'}</span></div>
+        <div class="acc-detail-item"><label>對局 / 收益</label><span>${a.total_matches || 0} / ${a.total_earnings ? '$' + a.total_earnings : '-'}</span></div>
+        <div class="acc-detail-item"><label>憑證</label><span>${full.has_credential ? '✅ 已設定' : '❌ 未設定'}</span></div>
+        <div class="acc-detail-item"><label>標籤</label><span>${tagHtml}</span></div>
+        <div class="acc-detail-item"><label>建立者</label><span>${esc(a.created_by || '-')}</span></div>
+        <div class="acc-detail-item"><label>建立時間</label><span style="font-size:11px;color:#6b7280">${a.created_at || '-'}</span></div>
+      </div>
+      ${a.last_error ? `<div class="acc-detail-section"><h4>⚠ 近期錯誤</h4><div class="detail-log"><div class="log-line error">${esc(a.last_error)} (${a.last_error_at || ''})</div></div></div>` : ''}
+      ${a.notes ? `<div class="acc-detail-section"><h4>📝 備註</h4><div style="font-size:13px;color:#374151;background:#f8f9fa;padding:8px;border-radius:4px">${esc(a.notes)}</div></div>` : ''}
+      ${lastTasks.length > 0 ? `<div class="acc-detail-section"><h4>近期任務</h4><div class="detail-log">${lastTasks.map(t =>
+        `<div class="log-line ${t.status === 'FAILED' || t.status === 'EXPIRED' ? 'error' : t.status === 'SUCCESS' ? 'success' : 'info'}">[${t.created_at ? t.created_at.slice(5,16) : '--'}] ${t.status} ${t.script_name || ''}${t.error_message ? ': ' + esc(t.error_message) : ''}</div>`
+      ).join('')}</div></div>` : ''}
+      <div class="form-actions" style="margin-top:12px">
+        <button class="btn" onclick="closeModal()">關閉</button>
+        <button class="btn" onclick="closeModal();showEditAccount('${accountId}')">編輯</button>
+      </div>
+    `);
+  }).catch(() => {
+    showModal(`📋 ${esc(a.in_game_name)}`, `<p>無法載入詳細資訊</p><div class="form-actions"><button class="btn" onclick="closeModal()">關閉</button></div>`);
+  });
+}
+
+function showAccountStatus(accountId) {
+  const a = accounts.find(x => x.account_id === accountId);
+  if (!a) return;
+  const current = a.current_status;
+  const statuses = [
+    { value: 'READY', label: '就緒 (READY)' },
+    { value: 'SUSPENDED', label: '暫停 (SUSPENDED)' },
+    { value: 'EXPIRED', label: '過期 (EXPIRED)' },
+    { value: 'BANNED', label: '停用 (BANNED)' },
+    { value: 'MAINTENANCE', label: '維護 (MAINTENANCE)' },
+  ];
+  showModal('變更狀態', `
+    <p style="margin-bottom:12px;color:#5f6368;font-size:13px">目前狀態：<span class="status-tag tag-${current.toLowerCase()}">${esc(current)}</span></p>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      ${statuses.filter(s => s.value !== current).map(s =>
+        `<button class="btn btn-block" onclick="changeAccountStatus('${accountId}','${s.value}')">${s.label}</button>`
+      ).join('')}
+    </div>
+    <div class="form-actions"><button class="btn" onclick="closeModal()">取消</button></div>
+  `);
+}
+
+async function changeAccountStatus(accountId, status) {
+  try {
+    await api('PATCH', `/accounts/${accountId}/status`, { status });
+    closeModal(); addBatchLog(`✅ 帳號狀態已變更為 ${status}`); refresh();
+  } catch(e) { addBatchLog(`❌ 狀態變更失敗: ${e.message}`); }
 }
 
 function showAddAccount() {
@@ -1212,3 +1386,10 @@ window.showScreenshot = showScreenshot;
 window.showLoginFlow = showLoginFlow;
 window.startLogin = startLogin;
 window.closeLoginModal = closeLoginModal;
+window.showEditAccount = showEditAccount;
+window.submitEditAccount = submitEditAccount;
+window.showAccountDetail = showAccountDetail;
+window.batchDeleteAccounts = batchDeleteAccounts;
+window.toggleSelectAllAccounts = toggleSelectAllAccounts;
+window.toggleAccountSelect = toggleAccountSelect;
+window.showAccountStatus = showAccountStatus;

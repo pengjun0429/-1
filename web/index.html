@@ -196,18 +196,22 @@
     <div class="sub-header">
       <h2>帳號庫</h2>
       <div class="sub-actions">
-        <button class="btn btn-sm" onclick="showAddAccount()">+ 新增帳號</button>
+        <input type="text" id="accountSearch" placeholder="🔍 搜尋帳號..." class="account-search" oninput="renderAccounts()">
         <label class="filter-label"><input type="checkbox" id="filterReadyOnly" onchange="renderAccounts()"> 僅就緒</label>
+        <button class="btn btn-sm" onclick="showAddAccount()">+ 新增帳號</button>
+        <button class="btn btn-sm btn-delete" onclick="batchDeleteAccounts()" id="btnBatchDelAcc" style="display:none">批量刪除</button>
       </div>
     </div>
     <div class="table-wrap">
       <table>
         <thead><tr>
-          <th>角色</th><th>平台</th><th>狀態</th><th>群組</th><th>設備</th><th>對局/收益</th><th>憑證</th><th>登入</th><th></th>
+          <th style="width:32px"><input type="checkbox" id="accountSelectAll" onchange="toggleSelectAllAccounts(this.checked)" title="全選"></th>
+          <th>角色</th><th>平台</th><th>狀態</th><th>群組</th><th>設備</th><th>對局/收益</th><th>憑證</th><th>操作</th>
         </tr></thead>
         <tbody id="accountsBody"></tbody>
       </table>
     </div>
+    <div id="accountStatusBar" class="muted-sm" style="margin-top:8px;text-align:right"></div>
   </section>
 
   <section id="view-rotations" class="sub-view">

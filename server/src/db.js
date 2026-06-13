@@ -68,14 +68,43 @@ const AccountModel = {
   getById(accountId) {
     return load().game_accounts.find(a => a.account_id === accountId) || null;
   },
-  create({ in_game_name, login_platform = 'Garena', group_id = null, created_by = null, user_id = null }) {
+  create({ in_game_name, login_platform = 'Garena', group_id = null, created_by = null, user_id = null, notes = '', tags = [] }) {
     const data = load();
     const account = { account_id: uuidv4(), in_game_name, login_platform, group_id, created_by, user_id,
       current_status: 'READY', assigned_node_id: null, total_matches: 0, total_earnings: 0,
+      notes: notes || '', tags: tags || [],
+      last_error: null, last_success_at: null, last_error_at: null,
       created_at: now(), updated_at: now() };
     data.game_accounts.push(account);
     save(data);
     return account;
+  },
+  update(accountId, fields) {
+    const data = load();
+    const account = data.game_accounts.find(a => a.account_id === accountId);
+    if (!account) return null;
+    const allowed = ['in_game_name', 'login_platform', 'group_id', 'notes', 'tags'];
+    for (const key of allowed) {
+      if (fields[key] !== undefined) account[key] = fields[key];
+    }
+    if (fields.current_status !== undefined) account.current_status = fields.current_status;
+    account.updated_at = now();
+    save(data);
+    return { ...account };
+  },
+  search(query) {
+    const q = query.toLowerCase();
+    return load().game_accounts.filter(a =>
+      a.in_game_name.toLowerCase().includes(q) ||
+      (a.notes && a.notes.toLowerCase().includes(q)) ||
+      (a.tags && a.tags.some(t => t.toLowerCase().includes(q)))
+    );
+  },
+  getByGroup(groupId) {
+    return load().game_accounts.filter(a => a.group_id === groupId);
+  },
+  getByStatus(status) {
+    return load().game_accounts.filter(a => a.current_status === status);
   },
   updateStatus(accountId, status, nodeId = null) {
     const data = load();
@@ -92,12 +121,33 @@ const AccountModel = {
     const account = data.game_accounts.find(a => a.account_id === accountId);
     if (account) { account.current_status = 'EXPIRED'; account.assigned_node_id = null; account.updated_at = now(); save(data); }
   },
+  setBanned(accountId) {
+    const data = load();
+    const account = data.game_accounts.find(a => a.account_id === accountId);
+    if (account) { account.current_status = 'BANNED'; account.assigned_node_id = null; account.updated_at = now(); save(data); }
+  },
+  setSuspended(accountId) {
+    const data = load();
+    const account = data.game_accounts.find(a => a.account_id === accountId);
+    if (account) { account.current_status = 'SUSPENDED'; account.assigned_node_id = null; account.updated_at = now(); save(data); }
+  },
+  setError(accountId, errorMessage) {
+    const data = load();
+    const account = data.game_accounts.find(a => a.account_id === accountId);
+    if (account) { account.last_error = errorMessage; account.last_error_at = now(); account.updated_at = now(); save(data); }
+  },
+  setSuccess(accountId) {
+    const data = load();
+    const account = data.game_accounts.find(a => a.account_id === accountId);
+    if (account) { account.last_success_at = now(); account.last_error = null; account.updated_at = now(); save(data); }
+  },
   addMatchResult(accountId, earnings = 0) {
     const data = load();
     const account = data.game_accounts.find(a => a.account_id === accountId);
     if (account) {
       account.total_matches = (account.total_matches || 0) + 1;
       account.total_earnings = (account.total_earnings || 0) + earnings;
+      account.last_success_at = now();
       account.updated_at = now();
       // Update global stats
       data.stats.total_matches = (data.stats.total_matches || 0) + 1;
@@ -122,7 +172,16 @@ const AccountModel = {
 };
 
 const CredentialModel = {
+  list() { return load().account_credentials; },
   getByAccount(accountId) { return load().account_credentials.find(c => c.account_id === accountId) || null; },
+  getExpired() {
+    const now_iso = now();
+    return load().account_credentials.filter(c => c.expires_at && c.expires_at < now_iso);
+  },
+  getExpiringSoon(hours = 24) {
+    const future = new Date(Date.now() + hours * 3600000).toISOString().replace('T', ' ').slice(0, 19);
+    return load().account_credentials.filter(c => c.expires_at && c.expires_at > now() && c.expires_at <= future);
+  },
   upsert({ account_id, storage_type, target_path, credential_blob, expires_at }) {
     const data = load();
     let cred = data.account_credentials.find(c => c.account_id === account_id);
@@ -130,6 +189,11 @@ const CredentialModel = {
     else { cred = { account_id, storage_type: storage_type || 'FILE', target_path, credential_blob, last_captured_at: now(), expires_at: expires_at || null }; data.account_credentials.push(cred); }
     save(data);
     return { ...cred };
+  },
+  updateExpiry(accountId, expiresAt) {
+    const data = load();
+    const cred = data.account_credentials.find(c => c.account_id === accountId);
+    if (cred) { cred.expires_at = expiresAt || null; save(data); }
   },
   delete(accountId) { const data = load(); data.account_credentials = data.account_credentials.filter(c => c.account_id !== accountId); save(data); },
 };

@@ -29,19 +29,69 @@ router.delete('/groups/:id', (req, res) => {
   res.json({ success: true });
 });
 
+router.get('/search', (req, res) => {
+  const { q } = req.query;
+  if (!q) return res.json([]);
+  let results = AccountModel.search(q);
+  if (req.user.role !== 'admin') {
+    results = results.filter(a => a.user_id === req.user.user_id || a.created_by === req.user.user_id);
+  }
+  res.json(results);
+});
+
 router.get('/:id', (req, res) => {
   const account = AccountModel.getById(req.params.id);
   if (!account) return res.status(404).json({ error: 'Account not found' });
   if (account.user_id && account.user_id !== req.user.user_id && req.user.role !== 'admin')
     return res.status(403).json({ error: 'Not your account' });
-  res.json(account);
+  const cred = CredentialModel.getByAccount(req.params.id);
+  res.json({ ...account, has_credential: !!cred });
 });
 
 router.post('/', (req, res) => {
-  const { in_game_name, login_platform, group_id } = req.body;
+  const { in_game_name, login_platform, group_id, notes, tags } = req.body;
   if (!in_game_name) return res.status(400).json({ error: 'in_game_name is required' });
-  const account = AccountModel.create({ in_game_name, login_platform, group_id, created_by: req.user.username, user_id: req.user.user_id });
+  const account = AccountModel.create({ in_game_name, login_platform, group_id, created_by: req.user.username, user_id: req.user.user_id, notes, tags });
   res.status(201).json(account);
+});
+
+router.put('/:id', (req, res) => {
+  const account = AccountModel.getById(req.params.id);
+  if (!account) return res.status(404).json({ error: 'Account not found' });
+  if (account.user_id && account.user_id !== req.user.user_id && req.user.role !== 'admin')
+    return res.status(403).json({ error: 'Not your account' });
+  const { in_game_name, login_platform, group_id, notes, tags } = req.body;
+  const updated = AccountModel.update(req.params.id, { in_game_name, login_platform, group_id, notes, tags });
+  res.json(updated);
+});
+
+router.patch('/:id/status', (req, res) => {
+  const account = AccountModel.getById(req.params.id);
+  if (!account) return res.status(404).json({ error: 'Account not found' });
+  if (req.user.role !== 'admin')
+    return res.status(403).json({ error: 'Only admin can change status' });
+  const { status } = req.body;
+  const validStatuses = ['READY', 'IN_GAME', 'EXPIRED', 'BANNED', 'SUSPENDED', 'MAINTENANCE'];
+  if (!validStatuses.includes(status))
+    return res.status(400).json({ error: `Invalid status: ${status}` });
+  if (account.current_status === 'IN_GAME' && status !== 'READY')
+    return res.status(409).json({ error: 'Account is in game, cancel task first' });
+  AccountModel.updateStatus(req.params.id, status, status === 'IN_GAME' ? account.assigned_node_id : null);
+  res.json(AccountModel.getById(req.params.id));
+});
+
+router.post('/batch-delete', (req, res) => {
+  if (req.user.role !== 'admin') return res.status(403).json({ error: 'Admin only' });
+  const { account_ids } = req.body;
+  if (!Array.isArray(account_ids)) return res.status(400).json({ error: 'account_ids array required' });
+  let deleted = 0, skipped = 0;
+  for (const id of account_ids) {
+    const a = AccountModel.getById(id);
+    if (!a || a.current_status === 'IN_GAME') { skipped++; continue; }
+    AccountModel.delete(id);
+    deleted++;
+  }
+  res.json({ deleted, skipped });
 });
 
 router.delete('/:id', (req, res) => {

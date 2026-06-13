@@ -34,6 +34,8 @@ const AccountStatus = {
   IN_GAME: 'IN_GAME',
   EXPIRED: 'EXPIRED',
   BANNED: 'BANNED',
+  SUSPENDED: 'SUSPENDED',
+  MAINTENANCE: 'MAINTENANCE',
 };
 
 const StorageType = {
