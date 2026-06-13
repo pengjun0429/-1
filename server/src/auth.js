@@ -2,10 +2,16 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const logger = require('./logger');
 
-const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
+const JWT_SECRET = process.env.JWT_SECRET || (() => {
+  logger.warn('[Auth] JWT_SECRET not set — using random secret. Tokens will be invalidated on server restart. Set JWT_SECRET in .env for stable tokens.');
+  return crypto.randomBytes(32).toString('hex');
+})();
 const JWT_EXPIRES = process.env.JWT_EXPIRES || '24h';
 
-const API_TOKEN = process.env.API_TOKEN || crypto.randomBytes(16).toString('hex');
+const API_TOKEN = process.env.API_TOKEN || (() => {
+  logger.info('[Auth] API_TOKEN not set — generated random token');
+  return crypto.randomBytes(16).toString('hex');
+})();
 
 function generateToken(username, role = 'user', user_id = null) {
   return jwt.sign({ username, role, user_id }, JWT_SECRET, { expiresIn: JWT_EXPIRES });

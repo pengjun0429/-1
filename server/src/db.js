@@ -278,10 +278,11 @@ const TaskModel = {
     const agent = data.agents.find(a => a.node_id === task.node_id);
     return { ...task, in_game_name: account ? account.in_game_name : null, node_name: agent ? agent.node_name : null };
   },
-  create({ account_id, node_id, script_name, map, difficulty }) {
+  create({ account_id, node_id, script_name, map, difficulty, loot_strategy, max_risk }) {
     const data = load();
     const task = { task_id: uuidv4(), account_id, node_id, script_name: script_name || null,
-      map: map || null, difficulty: difficulty || null, status: 'PENDING', error_message: null,
+      map: map || null, difficulty: difficulty || null, loot_strategy: loot_strategy || null,
+      max_risk: max_risk || null, status: 'PENDING', error_message: null,
       created_at: now(), updated_at: now() };
     data.task_queue.push(task);
     save(data);

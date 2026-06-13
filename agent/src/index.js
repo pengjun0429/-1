@@ -373,7 +373,9 @@ async function executeTask(payload, instanceIndex = 0) {
         launcher_path: launchPath,
         launcher_args: launchArgs,
       };
-      const scriptResult = await runScript(script_name, scriptConfig);
+      const scriptResult = await runScript(script_name, scriptConfig, (stage, success, message) => {
+        reportStage(task_id, stage, success, message, instanceIndex);
+      });
       if (scriptResult && scriptResult.earnings !== undefined) {
         payload.earnings = scriptResult.earnings;
       }

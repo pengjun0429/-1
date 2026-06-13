@@ -24,7 +24,7 @@ router.put('/:id/proxy', (req, res) => {
   const { proxy } = req.body;
   const agent = AgentModel.getById(req.params.id);
   if (!agent) return res.status(404).json({ error: 'Agent not found' });
-  AgentModel.register({ node_id: req.params.id, node_name: agent.node_name, ip_address: agent.ip_address, proxy });
+  AgentModel.register({ ...agent, node_id: req.params.id, proxy });
   res.json(AgentModel.getById(req.params.id));
 });
 
@@ -32,7 +32,7 @@ router.put('/:id/static-mode', (req, res) => {
   const { static_mode } = req.body;
   const agent = AgentModel.getById(req.params.id);
   if (!agent) return res.status(404).json({ error: 'Agent not found' });
-  AgentModel.register({ node_id: req.params.id, node_name: agent.node_name, ip_address: agent.ip_address, static_mode: !!static_mode });
+  AgentModel.register({ ...agent, node_id: req.params.id, static_mode: !!static_mode });
   res.json(AgentModel.getById(req.params.id));
 });
 

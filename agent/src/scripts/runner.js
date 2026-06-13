@@ -14,7 +14,7 @@ function reportProgress(stage, success = true, message = null) {
   if (sendCallback) sendCallback(stage, success, message);
 }
 
-async function runScript(scriptName, config = {}) {
+async function runScript(scriptName, config = {}, progressCallback = null) {
   const name = scriptName || 'farm';
   const scriptPath = path.join(SCRIPTS_DIR, name);
 
@@ -35,6 +35,9 @@ async function runScript(scriptName, config = {}) {
     throw new Error(`Script ${name} does not export a main() function`);
   }
 
+  const origCallback = sendCallback;
+  if (progressCallback) sendCallback = progressCallback;
+
   reportProgress('SCRIPT_START', true, `Running script: ${name}`);
 
   script.setLogCallback((msg, level) => {
@@ -44,6 +47,8 @@ async function runScript(scriptName, config = {}) {
   const result = await script.main(config);
 
   reportProgress('SCRIPT_END', true, `Script completed`);
+
+  if (progressCallback) sendCallback = origCallback;
 
   return result;
 }

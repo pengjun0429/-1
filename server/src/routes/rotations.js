@@ -10,7 +10,7 @@ router.get('/', (req, res) => {
   if (req.user.role !== 'admin') {
     rotations = rotations.filter(r => {
       const agent = AgentModel.getById(r.node_id);
-      return false;
+      return !!agent;
     });
   }
   const logs = [];

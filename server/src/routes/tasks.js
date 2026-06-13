@@ -2,6 +2,7 @@ const { Router } = require('express');
 const { TaskModel, AccountModel, AgentModel } = require('../db');
 const { dispatchTaskToAgent } = require('../ws-handler');
 const { requireAdmin } = require('../auth');
+const logger = require('../logger');
 
 const router = Router();
 
@@ -28,19 +29,11 @@ router.post('/', (req, res) => {
   const agent = AgentModel.getById(node_id);
   if (!agent) return res.status(404).json({ error: 'Agent not found' });
 
-  const task = TaskModel.create({ account_id, node_id, script_name, map, difficulty });
-  // Store extra script config on the task
-  const data = require('../db').getRaw();
-  const storedTask = data.task_queue.find(t => t.task_id === task.task_id);
-  if (storedTask) {
-    storedTask.loot_strategy = loot_strategy || null;
-    storedTask.max_risk = max_risk || null;
-    require('../db').getRaw(); // re-read before save
-  }
+  const task = TaskModel.create({ account_id, node_id, script_name, map, difficulty, loot_strategy, max_risk });
 
   const dispatched = dispatchTaskToAgent(task);
   if (!dispatched) {
-    console.log(`[Server] Agent ${node_id} not connected, task ${task.task_id} queued`);
+    logger.warn(`Agent ${node_id} not connected, task ${task.task_id} queued`);
   }
 
   res.status(201).json(task);

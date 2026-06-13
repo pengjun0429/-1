@@ -2,3 +2,6 @@ node_modules/
 *.log
 delta_automation.json
 .DS_Store
+.env
+.env.local
+.env.*.local
