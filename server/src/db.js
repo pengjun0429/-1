@@ -43,6 +43,8 @@ function now() {
   return new Date().toISOString().replace('T', ' ').slice(0, 19);
 }
 
+function getRaw() { return load(); }
+
 const UserModel = {
   list() { return load().users; },
   getByUsername(username) {
@@ -322,6 +324,11 @@ const RotationModel = {
 };
 
 const RotationLogModel = {
+  list() {
+    const data = load();
+    if (!data.rotation_logs) data.rotation_logs = [];
+    return data.rotation_logs;
+  },
   getByRotation(rotationId) {
     const data = load();
     if (!data.rotation_logs) data.rotation_logs = [];
@@ -358,4 +365,4 @@ const RotationLogModel = {
   },
 };
 
-module.exports = { UserModel, AccountModel, CredentialModel, AgentModel, TaskModel, GroupModel, RotationModel, RotationLogModel, now };
+module.exports = { UserModel, AccountModel, CredentialModel, AgentModel, TaskModel, GroupModel, RotationModel, RotationLogModel, getRaw, now };

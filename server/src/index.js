@@ -13,6 +13,7 @@ const agentsRouter = require('./routes/agents');
 const tasksRouter = require('./routes/tasks');
 const authRouter = require('./routes/auth');
 const rotationsRouter = require('./routes/rotations');
+const statsRouter = require('./routes/stats');
 
 const app = express();
 const server = http.createServer(app);
@@ -52,6 +53,7 @@ app.use('/api/accounts', accountsRouter);
 app.use('/api/agents', agentsRouter);
 app.use('/api/tasks', tasksRouter);
 app.use('/api/rotations', rotationsRouter);
+app.use('/api/stats', statsRouter);
 
 // Initialization
 const users = UserModel.list();

@@ -92,7 +92,7 @@ async function handleRegister() {
   if (!username || !password) { errEl.textContent = '請填寫帳號密碼'; return; }
   if (username.length < 3) { errEl.textContent = '帳號至少 3 個字'; return; }
   if (password.length < 4) { errEl.textContent = '密碼至少 4 個字'; return; }
-  if (!inviteCode) { errEl.textContent = '請輸入邀請碼'; return; }
+
 
   btn.disabled = true; btn.textContent = '註冊中...';
   try {
@@ -157,6 +157,8 @@ function showApp() {
   connectWS();
   refresh();
   setInterval(refresh, 3000);
+  loadEarningsChart();
+  setInterval(loadEarningsChart, 30000);
 }
 
 // === NAVIGATION ===
@@ -243,15 +245,66 @@ async function api(method, path, body) {
 // === REFRESH ===
 async function refresh() {
   try {
-    const [agentsData, accountsData, tasksData, grpData] = await Promise.all([
+    const [agentsData, accountsData, tasksData, grpData, statsData] = await Promise.all([
       api('GET', '/agents'), api('GET', '/accounts'), api('GET', '/tasks'), api('GET', '/accounts/groups').catch(() => []),
+      api('GET', '/stats/overview').catch(() => null),
     ]);
     const agentsAry = Array.isArray(agentsData) ? agentsData : (agentsData.agents || []);
     const accountsAry = Array.isArray(accountsData) ? accountsData : (accountsData.accounts || []);
     const groupsAry = Array.isArray(grpData) ? grpData : [];
     nodes = agentsAry; accounts = accountsAry; tasks = tasksData || []; groups = groupsAry;
     renderSummary(); renderNodes(); renderAccounts(); renderTasks(); renderBatchSelect();
+    if (statsData) renderDashboardStats(statsData);
   } catch(e) { console.error('Refresh:', e); }
+}
+
+function renderDashboardStats(s) {
+  document.getElementById('dsAccounts').textContent = s.accounts.total;
+  document.getElementById('dsAccountsSub').textContent = `就緒 ${s.accounts.ready} / 遊戲中 ${s.accounts.in_game}`;
+  document.getElementById('dsAgents').textContent = s.agents.online;
+  document.getElementById('dsAgentsSub').textContent = `忙碌 ${s.agents.busy} / 離線 ${s.agents.total - s.agents.online - s.agents.busy}`;
+  document.getElementById('dsTasks').textContent = s.tasks.today;
+  document.getElementById('dsTasksSub').textContent = `成功 ${s.tasks.succeeded} / 失敗 ${s.tasks.failed}`;
+  document.getElementById('dsEarnings').textContent = `$${s.earnings.total}`;
+  document.getElementById('dsEarningsSub').textContent = `提取率 ${s.earnings.extraction_rate}%`;
+  document.getElementById('dsMatches').textContent = s.earnings.total_matches;
+  document.getElementById('dsMatchesSub').textContent = `輪替中 ${s.rotations.active} / 共 ${s.rotations.total}`;
+}
+
+// === EARNINGS CHART ===
+async function loadEarningsChart() {
+  try {
+    const data = await api('GET', '/stats/earnings?days=14');
+    renderEarningsChart(data.daily_earnings || []);
+    renderHealthChart(data.per_account || []);
+  } catch(e) {}
+}
+
+function renderEarningsChart(daily) {
+  const el = document.getElementById('earningsChart');
+  if (!daily.length) { el.innerHTML = '<div class="dash-bars-empty">尚無收益資料</div>'; return; }
+  const max = Math.max(...daily.map(d => d.earnings), 1);
+  el.innerHTML = daily.map(d => {
+    const pct = Math.max((d.earnings / max) * 100, 4);
+    const dateStr = d.date ? d.date.slice(5) : '';
+    return `<div class="dash-bar"><div class="dash-bar-fill" style="height:${pct}%"></div><div class="dash-bar-label">${dateStr}</div></div>`;
+  }).join('');
+}
+
+function renderHealthChart(perAccount) {
+  const el = document.getElementById('healthChart');
+  const ready = perAccount.filter(a => a.current_status === 'READY').length;
+  const inGame = perAccount.filter(a => a.current_status === 'IN_GAME').length;
+  const expired = perAccount.filter(a => a.current_status === 'EXPIRED' || a.current_status === 'BANNED').length;
+  const other = perAccount.length - ready - inGame - expired;
+  const total = perAccount.length || 1;
+  const segs = [
+    { label: '就緒', pct: (ready / total) * 100, cls: 'green' },
+    { label: '遊戲中', pct: (inGame / total) * 100, cls: 'yellow' },
+    { label: '異常', pct: (expired / total) * 100, cls: 'red' },
+    { label: '其他', pct: (other / total) * 100, cls: 'gray' },
+  ].filter(s => s.pct > 0);
+  el.innerHTML = segs.map(s => `<div class="dash-health-seg ${s.cls}" style="width:${s.pct}%">${s.pct >= 15 ? s.label : ''}</div>`).join('');
 }
 
 // === SUMMARY BAR ===
