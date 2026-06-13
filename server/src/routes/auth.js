@@ -13,7 +13,7 @@ router.post('/register', (req, res) => {
   if (!username || !password) return res.status(400).json({ error: 'Username and password required' });
   if (username.length < 3) return res.status(400).json({ error: 'Username must be at least 3 characters' });
   if (password.length < 4) return res.status(400).json({ error: 'Password must be at least 4 characters' });
-  if (!invite_code || invite_code !== INVITE_CODE)
+  if (invite_code && invite_code !== INVITE_CODE)
     return res.status(403).json({ error: '無效的邀請碼' });
 
   const existing = UserModel.getByUsername(username);
