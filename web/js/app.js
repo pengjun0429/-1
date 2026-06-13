@@ -255,6 +255,7 @@ async function refresh() {
     nodes = agentsAry; accounts = accountsAry; tasks = tasksData || []; groups = groupsAry;
     renderSummary(); renderNodes(); renderAccounts(); renderTasks(); renderBatchSelect();
     if (statsData) renderDashboardStats(statsData);
+  document.getElementById('refreshTime').textContent = new Date().toLocaleTimeString();
   } catch(e) { console.error('Refresh:', e); }
 }
 
@@ -603,6 +604,17 @@ async function batchStop() {
   }
   addBatchLog(`已停止 ${count} 個任務`);
   selectedNodes.clear(); document.getElementById('selectedCount').textContent = '0';
+  refresh();
+}
+
+async function emergencyStopAll() {
+  if (!confirm('確定緊急停止全部任務？')) return;
+  const activeTasks = tasks.filter(t => t.status === 'PENDING' || t.status === 'IN_PROGRESS');
+  let count = 0;
+  for (const t of activeTasks) {
+    try { await api('POST', `/tasks/${t.task_id}/cancel`); count++; } catch(_) {}
+  }
+  addBatchLog(`緊急停止: ${count} 個任務已取消`);
   refresh();
 }
 
