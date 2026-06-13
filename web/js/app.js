@@ -161,6 +161,10 @@ function showApp() {
   setInterval(loadEarningsChart, 30000);
 }
 
+// Expose globally for sidebar buttons
+window.refresh = refresh;
+window.emergencyStopAll = emergencyStopAll;
+
 // === NAVIGATION ===
 let activeView = 'dashboard';
 
