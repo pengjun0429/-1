@@ -69,7 +69,43 @@
   </div>
 
   <div id="appBody" class="app-body">
-    <!-- LEFT: DEVICE MATRIX -->
+    <!-- SIDEBAR (Notion-style) -->
+  <div id="sidebar" class="sidebar">
+    <div class="sidebar-header">
+      <span class="sidebar-logo">Δ</span>
+      <span class="sidebar-title">Delta Console</span>
+    </div>
+    <div class="sidebar-nav">
+      <button class="sidebar-btn active" data-view="dashboard">
+        <span class="sbi">◆</span>
+        <span>儀表板</span>
+      </button>
+      <button class="sidebar-btn" data-view="accounts">
+        <span class="sbi">◈</span>
+        <span>帳號庫</span>
+      </button>
+      <button class="sidebar-btn" data-view="tasks">
+        <span class="sbi">▶</span>
+        <span>任務佇列</span>
+      </button>
+      <button class="sidebar-btn" data-view="rotations">
+        <span class="sbi">↻</span>
+        <span>排程輪替</span>
+      </button>
+      <button class="sidebar-btn" data-view="groups">
+        <span class="sbi">⊞</span>
+        <span>群組配對</span>
+      </button>
+    </div>
+    <div class="sidebar-footer">
+      <span id="sidebarUser" style="font-size:11px;color:#6b7280"></span>
+      <button class="btn btn-tiny" onclick="handleLogout()">登出</button>
+    </div>
+  </div>
+
+  <!-- MAIN CONTENT -->
+  <div id="mainContent" class="main-content">
+    <!-- DEVICE MATRIX -->
     <div id="devicePanel" class="device-panel">
       <div class="device-toolbar">
         <div class="toolbar-left">
@@ -87,7 +123,7 @@
       <div id="nodeGrid" class="node-grid"></div>
     </div>
 
-    <!-- RIGHT: BATCH PANEL -->
+    <!-- BATCH PANEL -->
     <div id="batchPanel" class="batch-panel">
       <div class="panel-section">
         <div class="panel-title">❶ 選取設備</div>
@@ -125,20 +161,9 @@
         <div class="panel-log" id="batchLog"><div class="log-empty">就緒</div></div>
       </div>
     </div>
-  </div>
 
-  <!-- NAV FOOTER -->
-  <div id="navBar" class="nav-bar">
-    <button class="nav-btn active" data-view="dashboard"><span>◆</span> 儀表板</button>
-    <button class="nav-btn" data-view="accounts"><span>◈</span> 帳號庫</button>
-    <button class="nav-btn" data-view="tasks"><span>▶</span> 任務佇列</button>
-    <button class="nav-btn" data-view="rotations"><span>↻</span> 排程輪替</button>
-    <button class="nav-btn" data-view="groups"><span>⊞</span> 群組配對</button>
-  </div>
-</div>
-
-<!-- SUB-VIEWS (hidden by default, shown via nav) -->
-<div id="subViews" style="display:none">
+    <!-- SUB-VIEWS (hidden by default, shown via nav) -->
+    <div id="subViews" style="display:none">
   <section id="view-accounts" class="sub-view">
     <div class="sub-header">
       <h2>帳號庫</h2>
@@ -217,6 +242,9 @@
       <span id="matrixResult" class="matrix-result"></span>
     </div>
   </section>
+  </div>
+</div>
+</div>
 </div>
 
 <!-- Modals -->

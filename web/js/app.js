@@ -149,6 +149,10 @@ function handleLogout() {
 function showApp() {
   document.getElementById('loginPage').style.display = 'none';
   document.getElementById('app').style.display = 'flex';
+  const userLabel = document.getElementById('userLabel');
+  if (userLabel) {
+    document.getElementById('sidebarUser').textContent = userLabel.textContent || 'lun';
+  }
   initNav();
   connectWS();
   refresh();
@@ -159,10 +163,10 @@ function showApp() {
 let activeView = 'dashboard';
 
 function initNav() {
-  document.querySelectorAll('.nav-btn').forEach(btn => {
+  document.querySelectorAll('.sidebar-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const view = btn.dataset.view;
-      document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.sidebar-btn').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
 
       const sv = document.getElementById('subViews');
@@ -783,7 +787,7 @@ async function refreshGroups() {
 }
 
 function showMatrixPairing() {
-  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.sidebar-btn').forEach(b => b.classList.remove('active'));
   document.querySelectorAll('.sub-view').forEach(v => v.classList.remove('active'));
   const btn = document.querySelector('[data-view="groups"]');
   if (btn) btn.classList.add('active');
@@ -791,6 +795,7 @@ function showMatrixPairing() {
   document.getElementById('subViews').style.display = 'block';
   document.getElementById('devicePanel').style.display = 'none';
   document.getElementById('batchPanel').style.display = 'none';
+  activeView = 'groups';
   renderGroups();
 }
 
