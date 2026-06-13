@@ -47,15 +47,31 @@ app.get('/', (req, res) => res.redirect('/api/web/'));
 
 // Download agent zip (no auth required so anyone can download)
 const archiver = require('archiver');
+const fs = require('fs');
+const os = require('os');
 const agentDir = path.join(__dirname, '..', '..', 'agent');
-app.get('/api/download-agent', (req, res) => {
-  res.setHeader('Content-Type', 'application/zip');
-  res.setHeader('Content-Disposition', 'attachment; filename="delta-agent.zip"');
-  const archive = archiver('zip', { zlib: { level: 9 } });
-  archive.on('error', err => { res.status(500).json({ error: '打包失敗', detail: err.message }); });
-  archive.pipe(res);
-  archive.directory(agentDir, false);
-  archive.finalize();
+app.get('/api/download-agent', async (req, res) => {
+  try {
+    const agentExists = fs.existsSync(agentDir);
+    if (!agentExists) {
+      return res.status(404).json({ error: 'Agent 目錄不存在', path: agentDir });
+    }
+    const tmpZip = path.join(os.tmpdir(), `agent-${Date.now()}.zip`);
+    const output = fs.createWriteStream(tmpZip);
+    const archive = archiver('zip', { zlib: { level: 9 } });
+    await new Promise((resolve, reject) => {
+      output.on('close', resolve);
+      archive.on('error', reject);
+      archive.pipe(output);
+      archive.directory(agentDir, false);
+      archive.finalize();
+    });
+    res.download(tmpZip, 'delta-agent.zip', () => {
+      try { fs.unlinkSync(tmpZip); } catch (e) {}
+    });
+  } catch (e) {
+    res.status(500).json({ error: '打包失敗', detail: e.message });
+  }
 });
 
 // Auth middleware for API routes
