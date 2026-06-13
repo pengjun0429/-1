@@ -29,15 +29,15 @@ router.get('/:id', (req, res) => {
 });
 
 router.post('/', (req, res) => {
-  const { node_id, name, account_ids, max_matches, max_minutes, idle_min_sec, idle_max_sec } = req.body;
+  const { node_id, name, account_ids, max_matches, max_minutes, idle_min_sec, idle_max_sec, schedule_start, schedule_end, schedule_days } = req.body;
   if (!node_id || !account_ids || account_ids.length === 0)
     return res.status(400).json({ error: 'node_id and account_ids required' });
-  const rotation = RotationModel.create({ node_id, name, account_ids, max_matches, max_minutes, idle_min_sec, idle_max_sec });
+  const rotation = RotationModel.create({ node_id, name, account_ids, max_matches, max_minutes, idle_min_sec, idle_max_sec, schedule_start, schedule_end, schedule_days });
   res.status(201).json(rotation);
 });
 
 router.put('/:id', (req, res) => {
-  const { name, account_ids, max_matches, max_minutes, idle_min_sec, idle_max_sec, enabled, current_index } = req.body;
+  const { name, account_ids, max_matches, max_minutes, idle_min_sec, idle_max_sec, schedule_start, schedule_end, schedule_days, enabled, current_index } = req.body;
   const fields = {};
   if (name !== undefined) fields.name = name;
   if (account_ids !== undefined) fields.account_ids = account_ids;
@@ -45,6 +45,9 @@ router.put('/:id', (req, res) => {
   if (max_minutes !== undefined) fields.max_minutes = max_minutes;
   if (idle_min_sec !== undefined) fields.idle_min_sec = idle_min_sec;
   if (idle_max_sec !== undefined) fields.idle_max_sec = idle_max_sec;
+  if (schedule_start !== undefined) fields.schedule_start = schedule_start;
+  if (schedule_end !== undefined) fields.schedule_end = schedule_end;
+  if (schedule_days !== undefined) fields.schedule_days = schedule_days;
   if (enabled !== undefined) fields.enabled = enabled;
   if (current_index !== undefined) fields.current_index = current_index;
   const rotation = RotationModel.update(req.params.id, fields);

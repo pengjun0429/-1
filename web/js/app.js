@@ -666,6 +666,10 @@ function renderRotations() {
       const currentAcct = accounts.find(a => a.account_id === currentAId);
       const agent = nodes.find(n => n.node_id === r.node_id);
 
+      const scheduleStr = r.schedule_start && r.schedule_end ? `${r.schedule_start}-${r.schedule_end}` : '全天';
+      const dayNames = ['日','一','二','三','四','五','六'];
+      const dayStr = r.schedule_days && r.schedule_days.length > 0 ? r.schedule_days.map(d => dayNames[d]).join('') : '每天';
+
       return `<div class="rotation-card">
         <div class="rotation-header">
           <span class="rotation-name">${esc(r.name)}</span>
@@ -678,6 +682,7 @@ function renderRotations() {
           <div><div class="rb-label">當前帳號</div><div class="rb-value">${currentAcct ? esc(currentAcct.in_game_name) : '-'}</div></div>
           <div><div class="rb-label">休息間隔</div><div class="rb-value">${r.idle_min_sec}-${r.idle_max_sec} 秒</div></div>
           <div><div class="rb-label">已運行</div><div class="rb-value">${rLogs.reduce((s, l) => s + (l.matches || 0), 0)} 局</div></div>
+          <div><div class="rb-label">排程</div><div class="rb-value">${scheduleStr} ${dayStr}</div></div>
         </div>
         <div class="rotation-accounts">
           ${r.account_ids.map((aid, i) => {
@@ -700,6 +705,7 @@ function renderRotations() {
 
 function showAddRotation() {
   const nodeOpts = nodes.map(n => `<option value="${n.node_id}">${esc(n.node_name)} [${n.status}]</option>`).join('');
+  const dayOpts = ['日','一','二','三','四','五','六'].map((d, i) => `<label style="font-size:10px;color:#9ca3af;display:flex;align-items:center;gap:2px"><input type="checkbox" value="${i}" checked> ${d}</label>`).join('');
   showModal('新增輪替排程', `
     <div class="form-group"><label>輪替名稱</label><input id="rf-name" value="自動輪替" placeholder="名稱"></div>
     <div class="form-group"><label>目標設備</label><select id="rf-node">${nodeOpts}</select></div>
@@ -710,6 +716,13 @@ function showAddRotation() {
       <div class="form-group"><label>最少休息(秒)</label><input id="rf-idle-min" type="number" value="180" min="0"></div>
       <div class="form-group"><label>最多休息(秒)</label><input id="rf-idle-max" type="number" value="480" min="0"></div>
     </div>
+    <div class="form-group"><label>排程時段（選填）</label>
+      <div style="display:flex;gap:6px;align-items:center;font-size:10px;color:#6b7280">
+        <input id="rf-sched-start" type="time" style="flex:1;background:#0a0a0a;border:1px solid #1f1f1f;color:#d1d5db;padding:4px"> 至
+        <input id="rf-sched-end" type="time" style="flex:1;background:#0a0a0a;border:1px solid #1f1f1f;color:#d1d5db;padding:4px">
+      </div>
+    </div>
+    <div class="form-group"><label>執行日</label><div style="display:flex;gap:6px;flex-wrap:wrap">${dayOpts}</div></div>
     <div class="form-actions">
       <button class="btn" onclick="closeModal()">取消</button>
       <button class="btn btn-primary" onclick="submitRotation()">建立</button>
@@ -726,12 +739,16 @@ async function submitRotation() {
   const maxMinutes = parseInt(document.getElementById('rf-minutes').value) || 180;
   const idleMin = parseInt(document.getElementById('rf-idle-min').value) || 180;
   const idleMax = parseInt(document.getElementById('rf-idle-max').value) || 480;
+  const schedStart = document.getElementById('rf-sched-start')?.value || null;
+  const schedEnd = document.getElementById('rf-sched-end')?.value || null;
+  const dayCbs = document.querySelectorAll('#modalBody input[type=checkbox]');
+  const schedDays = Array.from(dayCbs).filter(cb => cb.checked).map(cb => parseInt(cb.value));
 
   if (!name || !nodeId || accountIds.length === 0) { addBatchLog('請填寫完整資訊'); return; }
   if (accountIds.length < 2) { addBatchLog('輪替至少需要 2 個帳號'); return; }
 
   try {
-    await api('POST', '/rotations', { node_id: nodeId, name, account_ids: accountIds, max_matches: maxMatches, max_minutes: maxMinutes, idle_min_sec: idleMin, idle_max_sec: idleMax });
+    await api('POST', '/rotations', { node_id: nodeId, name, account_ids: accountIds, max_matches: maxMatches, max_minutes: maxMinutes, idle_min_sec: idleMin, idle_max_sec: idleMax, schedule_start: schedStart, schedule_end: schedEnd, schedule_days: schedDays.length === 7 ? [] : schedDays });
     closeModal(); addBatchLog('✅ 輪替已建立'); if (activeView === 'rotations') renderRotations();
   } catch(e) { addBatchLog(`❌ 建立失敗: ${e.message}`); }
 }
@@ -754,6 +771,7 @@ function editRotation(rotationId) {
   api('GET', `/rotations/${rotationId}`).then(data => {
     const r = data.rotation;
     const nodeOpts = nodes.map(n => `<option value="${n.node_id}" ${n.node_id === r.node_id ? 'selected' : ''}>${esc(n.node_name)}</option>`).join('');
+    const dayOpts = ['日','一','二','三','四','五','六'].map((d, i) => `<label style="font-size:10px;color:#9ca3af;display:flex;align-items:center;gap:2px"><input type="checkbox" value="${i}" ${!r.schedule_days || r.schedule_days.length === 0 || r.schedule_days.includes(i) ? 'checked' : ''}> ${d}</label>`).join('');
     showModal('編輯輪替', `
       <div class="form-group"><label>輪替名稱</label><input id="rf-name" value="${esc(r.name)}"></div>
       <div class="form-group"><label>目標設備</label><select id="rf-node">${nodeOpts}</select></div>
@@ -764,6 +782,13 @@ function editRotation(rotationId) {
         <div class="form-group"><label>最少休息(秒)</label><input id="rf-idle-min" type="number" value="${r.idle_min_sec}" min="0"></div>
         <div class="form-group"><label>最多休息(秒)</label><input id="rf-idle-max" type="number" value="${r.idle_max_sec}" min="0"></div>
       </div>
+      <div class="form-group"><label>排程時段（選填）</label>
+        <div style="display:flex;gap:6px;align-items:center;font-size:10px;color:#6b7280">
+          <input id="rf-sched-start" type="time" value="${r.schedule_start || ''}" style="flex:1;background:#0a0a0a;border:1px solid #1f1f1f;color:#d1d5db;padding:4px"> 至
+          <input id="rf-sched-end" type="time" value="${r.schedule_end || ''}" style="flex:1;background:#0a0a0a;border:1px solid #1f1f1f;color:#d1d5db;padding:4px">
+        </div>
+      </div>
+      <div class="form-group"><label>執行日</label><div style="display:flex;gap:6px;flex-wrap:wrap">${dayOpts}</div></div>
       <div class="form-actions">
         <button class="btn" onclick="closeModal()">取消</button>
         <button class="btn btn-primary" onclick="updateRotation('${rotationId}')">儲存</button>
@@ -781,9 +806,13 @@ async function updateRotation(rotationId) {
   const maxMinutes = parseInt(document.getElementById('rf-minutes').value) || 180;
   const idleMin = parseInt(document.getElementById('rf-idle-min').value) || 180;
   const idleMax = parseInt(document.getElementById('rf-idle-max').value) || 480;
+  const schedStart = document.getElementById('rf-sched-start')?.value || null;
+  const schedEnd = document.getElementById('rf-sched-end')?.value || null;
+  const dayCbs = document.querySelectorAll('#modalBody input[type=checkbox]');
+  const schedDays = Array.from(dayCbs).filter(cb => cb.checked).map(cb => parseInt(cb.value));
 
   try {
-    await api('PUT', `/rotations/${rotationId}`, { name, node_id: nodeId, account_ids: accountIds, max_matches: maxMatches, max_minutes: maxMinutes, idle_min_sec: idleMin, idle_max_sec: idleMax });
+    await api('PUT', `/rotations/${rotationId}`, { name, node_id: nodeId, account_ids: accountIds, max_matches: maxMatches, max_minutes: maxMinutes, idle_min_sec: idleMin, idle_max_sec: idleMax, schedule_start: schedStart, schedule_end: schedEnd, schedule_days: schedDays.length === 7 ? [] : schedDays });
     closeModal(); addBatchLog('✅ 輪替已更新'); renderRotations();
   } catch(e) { addBatchLog(`❌ 更新失敗: ${e.message}`); }
 }

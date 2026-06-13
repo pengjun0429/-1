@@ -268,7 +268,7 @@ const RotationModel = {
     if (!data.rotations) data.rotations = [];
     return data.rotations.filter(r => r.node_id === nodeId) || [];
   },
-  create({ node_id, name, account_ids, max_matches, max_minutes, idle_min_sec, idle_max_sec }) {
+  create({ node_id, name, account_ids, max_matches, max_minutes, idle_min_sec, idle_max_sec, schedule_start, schedule_end, schedule_days }) {
     const data = load();
     if (!data.rotations) data.rotations = [];
     const rotation = {
@@ -281,6 +281,9 @@ const RotationModel = {
       max_minutes: max_minutes || 180,
       idle_min_sec: idle_min_sec || 180,
       idle_max_sec: idle_max_sec || 480,
+      schedule_start: schedule_start || null,
+      schedule_end: schedule_end || null,
+      schedule_days: schedule_days || [],
       enabled: true,
       created_at: now(),
       updated_at: now(),

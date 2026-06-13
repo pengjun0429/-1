@@ -161,13 +161,33 @@ function handleCredentialExpired(ws, payload) {
   logger.warn(`Credential expired: ${account_id.slice(0,8)}`);
 }
 
+function isWithinSchedule(rotation) {
+  const d = new Date();
+  const day = d.getDay();
+  const hours = d.getHours();
+  const minutes = d.getMinutes();
+  const timeStr = `${String(hours).padStart(2,'0')}:${String(minutes).padStart(2,'0')}`;
+  if (rotation.schedule_days && rotation.schedule_days.length > 0) {
+    if (!rotation.schedule_days.includes(day)) return false;
+  }
+  if (rotation.schedule_start && rotation.schedule_end) {
+    if (timeStr < rotation.schedule_start || timeStr >= rotation.schedule_end) return false;
+  }
+  return true;
+}
+
 function tryAutoRotate(nodeId, completedAccountId, completedTaskId, agentWs) {
   const rotations = RotationModel.getByNode(nodeId);
   for (const rotation of rotations) {
     if (!rotation.enabled) continue;
+    if (!isWithinSchedule(rotation)) {
+      logger.info(`Rotation ${rotation.name}: outside schedule, pausing`);
+      RotationModel.update(rotation.rotation_id, { enabled: false });
+      broadcastToWeb({ type: 'ROTATION_PAUSED', payload: { rotation_id: rotation.rotation_id, reason: 'outside_schedule' } });
+      continue;
+    }
     if (rotation.account_ids.length < 2) continue;
 
-    // Record this match
     RotationLogModel.recordMatch(rotation.rotation_id, nodeId, completedAccountId);
     const matchCount = RotationLogModel.getMatchCount(rotation.rotation_id, completedAccountId);
 
