@@ -370,6 +370,8 @@ async function executeTask(payload, instanceIndex = 0) {
         random_idle_enabled: payload.random_idle_enabled !== false,
         idle_min_sec: payload.idle_min_sec || 180,
         idle_max_sec: payload.idle_max_sec || 480,
+        launcher_path: launchPath,
+        launcher_args: launchArgs,
       };
       const scriptResult = await runScript(script_name, scriptConfig);
       if (scriptResult && scriptResult.earnings !== undefined) {

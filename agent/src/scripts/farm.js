@@ -15,6 +15,7 @@ const LOADING_TIMEOUT = 180000;
 const LOOT_SEARCH_CYCLES = 3;
 const MOVE_STEP_MS = 3000;
 const INTERACT_COOLDOWN = 2000;
+const MATCH_RETRY_LIMIT = 3;
 const LOOT_ZONE_STAY_MS = 15000;
 
 let logCallback = null;
@@ -27,6 +28,19 @@ const POST_MATCH_TEXTS = [
   '確認', '確定', 'OK', '大廳',
   '結算', '獎勵', '獎品', 'Rewards',
   '跳過', 'Skip', '下一頁', 'Next',
+];
+
+const POPUP_TEXTS = [
+  '關閉', 'Close', 'X', '取消', 'Cancel',
+  '領取', 'Claim', '收取', 'Collect',
+  '跳過', 'Skip', '略過', '下一頁', 'Next',
+  '確認', '確定', 'OK', '好的',
+  '每日獎勵', '每日簽到', '簽到', 'Daily',
+  '戰令', 'Battle Pass', '賽季', 'Season',
+  '活動', 'Event', '公告', 'Notice',
+  '升級', 'Level Up', '獎勵', 'Reward',
+  '知道了', '了解', 'Got it', 'I see',
+  '繼續遊戲', '進入遊戲', 'Enter Game',
 ];
 
 const OPERATOR_CONFIRM_TEXTS = [
@@ -307,9 +321,10 @@ async function waitForScreenChange(previousHash, timeoutMs = 30000) {
 
 async function dismissAllDialogs(maxCycles = 15) {
   log('清除所有彈窗/對話框...');
+  const allTexts = [...POST_MATCH_TEXTS, ...POPUP_TEXTS];
   for (let cycle = 0; cycle < maxCycles; cycle++) {
     let clicked = false;
-    for (const text of POST_MATCH_TEXTS) {
+    for (const text of allTexts) {
       try {
         const pos = await vision.findTextPosition(text);
         if (pos.found) {
@@ -1029,7 +1044,21 @@ async function recoverFromError(config) {
     const { killProcesses } = require('../process');
     killProcesses();
     log('遊戲程序已終止, 等待重新就緒...');
-    await sleep(10000);
+    await sleep(5000);
+
+    if (config.launcher_path) {
+      log(`啟動遊戲: ${config.launcher_path}`, 'warn');
+      try {
+        const { launch } = require('../launcher');
+        await launch(config.launcher_path, config.launcher_args || [], 120000);
+        log('遊戲已重新啟動，等待就緒...');
+        await sleep(30000);
+      } catch (launchErr) {
+        log(`啟動遊戲失敗: ${launchErr.message}`, 'error');
+      }
+    } else {
+      log('無啟動器路徑，跳過自動重啟', 'warn');
+    }
   } catch (e) {
     log(`終止程序失敗: ${e.message}`, 'error');
   }
@@ -1086,14 +1115,19 @@ async function run(config = {}) {
 
   try {
     log('\n--- Phase 2: 清除殘留彈窗 ---');
-    await dismissAllDialogs(5);
+    await dismissAllDialogs(10);
 
-    log('\n--- Phase 3: 地圖選擇 ---');
+    log('\n--- Phase 3: 選擇模式 (戰術撤離) ---');
+    const modeFound = await clickTextAlternative('戰術撤離', ['戰術', '撤離', 'Tactical', '全面戰場'], '模式選擇', MAX_RETRY);
+    if (!modeFound) log('無法選擇模式，可能已在正確畫面', 'warn');
+    await input.sleep(2000);
+
+    log('\n--- Phase 4: 地圖選擇 ---');
     const mapFound = await clickTextAlternative(mapInfo.display, mapInfo.alternatives, mapInfo.display);
     if (!mapFound) throw new Error(`無法找到地圖「${mapInfo.display}」(已嘗試所有替代方案)`);
     await input.sleep(2000);
 
-    log('\n--- Phase 4: 難度選擇 ---');
+    log('\n--- Phase 5: 難度選擇 ---');
     const region = { x: 300, y: 200, w: 650, h: 400 };
     if (diffInfo && diffInfo.forbidden) {
       throw new Error(`安全中斷：${difficultyTarget} 已被管理員禁用`);
@@ -1124,42 +1158,59 @@ async function run(config = {}) {
     }
     await input.sleep(1500);
 
-    log('\n--- Phase 5: 安全反向校驗 ---');
+    log('\n--- Phase 6: 安全反向校驗 ---');
     await scanSafetyChecks(mapInfo.safety_checks, { x: 0, y: 0, w: 1920, h: 1080 });
 
-    log('\n--- Phase 6: 開始匹配 ---');
-    try {
-      await clickTextWithRetry(mapInfo.start_button, null, '開始匹配');
-    } catch (e) {
-      log(`無法直接找到「開始匹配」，嘗試二次確認...`, 'warn');
-      await input.sleep(3000);
+    let matchRetries = 0;
+    while (matchRetries < MATCH_RETRY_LIMIT) {
       try {
-        await clickTextWithRetry(mapInfo.start_button, null, '開始匹配', 8);
-      } catch (e2) {
-        log(`最終嘗試: 點擊螢幕中央...`, 'warn');
-        await input.click(960, 540);
-        await input.sleep(2000);
+        log(`\n--- Phase 7: 開始匹配 (嘗試 ${matchRetries + 1}/${MATCH_RETRY_LIMIT}) ---`);
         try {
-          await findAndClickCandidates(['匹配', '開始', 'Join'], null, '匹配');
-        } catch (e3) {
-          throw new Error(`無法完成匹配 (所有嘗試均失敗)`);
+          await clickTextWithRetry(mapInfo.start_button, null, '開始匹配');
+        } catch (e) {
+          log(`無法直接找到「開始匹配」，嘗試二次確認...`, 'warn');
+          await input.sleep(3000);
+          try {
+            await clickTextWithRetry(mapInfo.start_button, null, '開始匹配', 8);
+          } catch (e2) {
+            log(`最終嘗試: 點擊螢幕中央...`, 'warn');
+            await input.click(960, 540);
+            await input.sleep(2000);
+            try {
+              await findAndClickCandidates(['匹配', '開始', 'Join'], null, '匹配');
+            } catch (e3) {
+              throw new Error(`無法完成匹配 (所有嘗試均失敗)`);
+            }
+          }
         }
+
+        if (config.random_idle_enabled && matchCount > 0) {
+          const shortWait = 30 + Math.floor(Math.random() * 90);
+          log(`匹配中，等待 ${shortWait} 秒模擬真人操作...`);
+          await sleep(shortWait * 1000);
+        }
+
+        await waitForMatchFound();
+        await selectOperator();
+        await waitForLoading();
+        await handleGearScreen();
+        await playMatch(lootZones, extractions, strategy);
+        await handlePostMatch();
+        await dismissAllDialogs(10);
+
+        // Match completed successfully
+        break;
+      } catch (matchErr) {
+        matchRetries++;
+        log(`⚠ 匹配/局內階段失敗 (${matchRetries}/${MATCH_RETRY_LIMIT}): ${matchErr.message}`, 'warn');
+        await dismissAllDialogs(15);
+        if (matchRetries >= MATCH_RETRY_LIMIT) {
+          throw new Error(`匹配/局內連續失敗 ${MATCH_RETRY_LIMIT} 次: ${matchErr.message}`);
+        }
+        log('重新嘗試匹配...');
+        await input.sleep(3000);
       }
     }
-
-    if (config.random_idle_enabled && matchCount > 0) {
-      const shortWait = 30 + Math.floor(Math.random() * 90);
-      log(`匹配中，等待 ${shortWait} 秒模擬真人操作...`);
-      await sleep(shortWait * 1000);
-    }
-
-    await waitForMatchFound();
-    await selectOperator();
-    await waitForLoading();
-    await handleGearScreen();
-    await playMatch(lootZones, extractions, strategy);
-    await handlePostMatch();
-    await dismissAllDialogs(10);
 
     const matchDuration = Math.round((Date.now() - matchStartTime) / 1000);
 
@@ -1184,7 +1235,6 @@ async function run(config = {}) {
 async function main(config = {}) {
   const maxMatches = config.max_matches || 0;
   const maxRuntimeMin = config.max_runtime_min || 0;
-  const autoRestart = config.auto_restart !== false;
 
   stopRequested = false;
   sessionStats = {
@@ -1227,14 +1277,16 @@ async function main(config = {}) {
 
     const alive = await checkGameAlive();
     if (!alive) {
-      log('⚠ 遊戲程序未運行, 等待自動恢復...', 'warn');
-      const { killProcesses } = require('../process');
-      killProcesses();
-      await sleep(15000);
-      consecutiveErrors++;
-      if (consecutiveErrors >= maxConsecutiveErrors) {
-        log('❌ 連續錯誤次數過多, 停止循環', 'error');
-        break;
+      log('⚠ 遊戲程序未運行, 嘗試自動重啟...', 'warn');
+      const recovered = await recoverFromError(config);
+      if (!recovered) {
+        consecutiveErrors++;
+        if (consecutiveErrors >= maxConsecutiveErrors) {
+          log('❌ 連續錯誤次數過多, 停止循環', 'error');
+          break;
+        }
+      } else {
+        consecutiveErrors = 0;
       }
       continue;
     }
@@ -1278,7 +1330,7 @@ async function main(config = {}) {
       }
 
       if (consecutiveErrors >= maxConsecutiveErrors) {
-        log('❌ 連續 ${maxConsecutiveErrors} 次錯誤, 停止循環', 'error');
+        log(`❌ 連續 ${maxConsecutiveErrors} 次錯誤, 停止循環`, 'error');
         break;
       }
 
@@ -1330,6 +1382,7 @@ async function main(config = {}) {
 }
 
 const MATCH_FLOW = {
+  MODE_SELECTION: { text: '戰術撤離', alternatives: ['戰術', '撤離', 'Tactical'] },
   MAP_SELECTION: { maps: maps.MAPS },
   DIFFICULTY_SELECTION: {
     allowed: maps.getAllowedDifficulties('zero_dam'),
