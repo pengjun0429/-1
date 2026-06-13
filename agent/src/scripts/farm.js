@@ -41,6 +41,18 @@ const POPUP_TEXTS = [
   '升級', 'Level Up', '獎勵', 'Reward',
   '知道了', '了解', 'Got it', 'I see',
   '繼續遊戲', '進入遊戲', 'Enter Game',
+  '維護', 'Maintenance', '維修', '停機維護',
+  '伺服器', 'Server', '無法連接', '連線失敗',
+  '網絡異常', 'Network Error', 'Timeout', '超時',
+  '更新中', 'Update', '正在更新',
+];
+
+const MAINTENANCE_DETECT_TEXTS = [
+  '維護', '維修', 'Maintenance', '停機',
+  '伺服器維護', '伺服器正在維護',
+  '無法連接至伺服器', '連線失敗',
+  '網絡異常', 'Network Error',
+  '更新中', 'Update',
 ];
 
 const OPERATOR_CONFIRM_TEXTS = [
@@ -112,6 +124,39 @@ function simpleHash(data) {
     hash = hash & hash;
   }
   return String(hash);
+}
+
+let _screenW = 0;
+let _screenH = 0;
+
+function updateScreenDims() {
+  try {
+    const dims = input.getScreenSize();
+    _screenW = dims.width;
+    _screenH = dims.height;
+  } catch (e) {
+    const screen = vision.captureScreen();
+    _screenW = screen?.width || 1920;
+    _screenH = screen?.height || 1080;
+  }
+}
+
+function pctX(ratio) {
+  if (!_screenW) updateScreenDims();
+  return Math.round(_screenW * ratio);
+}
+
+function pctY(ratio) {
+  if (!_screenH) updateScreenDims();
+  return Math.round(_screenH * ratio);
+}
+
+function sc(x, y) {
+  if (!_screenW) updateScreenDims();
+  return {
+    x: Math.round(x / 1920 * _screenW),
+    y: Math.round(y / 1080 * _screenH),
+  };
 }
 
 function hashSimilarity(h1, h2) {
@@ -203,8 +248,8 @@ async function clickTextWithRetry(targetText, region = null, label = null, maxRe
       }
       if (i >= DEGRADE_THRESHOLD + 3) {
         log(`寬鬆模式: 嘗試雙擊螢幕中心區域...`, 'warn');
-        const centerX = region ? region.x + region.w / 2 : 960;
-        const centerY = region ? region.y + region.h / 2 : 500;
+        const centerX = region ? region.x + region.w / 2 : pctX(0.5);
+        const centerY = region ? region.y + region.h / 2 : pctY(0.46);
         await input.click(centerX, centerY);
         await input.sleep(POST_CLICK_DELAY);
         return { found: true, x: centerX, y: centerY, degraded: true };
@@ -383,7 +428,7 @@ async function selectOperator() {
   }
 
   log('未找到確認按鈕，嘗試點擊螢幕中央...', 'warn');
-  await input.click(960, 540);
+  await input.click(pctX(0.5), pctY(0.5));
   await sleep(2000);
   const retry = await clickTextAlternative('確認', OPERATOR_CONFIRM_TEXTS, '確認選擇 (二次)', 5);
   if (retry) {
@@ -398,31 +443,42 @@ async function selectOperator() {
 
 async function handlePostMatch() {
   log('\n--- 結算畫面處理 (Post-Match Results) ---');
-  await sleep(3000);
-  await dismissAllDialogs(20);
 
-  const screen = vision.captureScreen();
-  if (!screen || screen.width <= 800) {
-    log('⚠ 遊戲可能尚未回到大廳');
-    return false;
+  for (let stage = 0; stage < 3; stage++) {
+    const waitTime = stage === 0 ? 8000 : stage === 1 ? 15000 : 30000;
+    log(`  等待 ${waitTime / 1000} 秒讓結算畫面出現...`);
+    await sleep(waitTime);
+    await dismissAllDialogs(25);
+
+    const lobbyTexts = ['開始匹配', '戰術撤離', '兵種', '倉庫', '商店', '大廳', '任務'];
+    for (const text of lobbyTexts) {
+      try {
+        const result = await vision.findTextOnScreen(text, null, { fuzzy: true });
+        if (result.found) {
+          log(`✅ 已返回大廳 (偵測到「${text}」)`);
+          await sleep(2000);
+          return true;
+        }
+      } catch (e) {}
+    }
+
+    const resultTexts = ['結算', '獎勵', 'Rewards', '排名', 'Result', 'Summary'];
+    for (const text of resultTexts) {
+      try {
+        const r = await vision.findTextOnScreen(text, null, { fuzzy: true });
+        if (r.found) {
+          log(`  仍在結算畫面 (偵測到「${text}」), 繼續等待...`);
+        }
+      } catch (e) {}
+    }
+
+    log(`  嘗試 Escape 返回 (階段 ${stage + 1}/3)...`, 'warn');
+    await input.pressKey('Escape');
+    await sleep(2000);
+    await dismissAllDialogs(15);
   }
 
-  const lobbyTexts = ['開始匹配', '戰術撤離', '兵種', '倉庫', '商店', '大廳', '任務'];
-  for (const text of lobbyTexts) {
-    try {
-      const result = await vision.findTextOnScreen(text, null, { fuzzy: true });
-      if (result.found) {
-        log(`✅ 已返回大廳 (偵測到「${text}」)`);
-        await sleep(2000);
-        return true;
-      }
-    } catch (e) {}
-  }
-
-  log('嘗試按 Escape 返回...', 'warn');
-  await input.pressKey('Escape');
-  await sleep(2000);
-  await dismissAllDialogs(10);
+  log('  結算畫面處理完成');
   return true;
 }
 
@@ -520,6 +576,56 @@ async function waitForLoading() {
   }
 
   log('⚠ 載入等待超時', 'warn');
+  return false;
+}
+
+async function waitForLanding() {
+  log('\n--- 等待跳傘/落地 ---');
+  const deadline = Date.now() + 90000;
+  let stableCount = 0;
+  let prevHash = null;
+
+  while (Date.now() < deadline) {
+    try {
+      const screen = vision.captureScreen();
+      if (!screen || !screen.data) { await sleep(2000); continue; }
+
+      // Check for parachute-related text
+      const chuteTexts = ['跳傘', 'Parachute', '降落', '空中', '運輸機', 'HALO'];
+      for (const text of chuteTexts) {
+        try {
+          const result = await vision.findTextOnScreen(text, null, { fuzzy: true });
+          if (result.found) {
+            log(`  跳傘中 (偵測到「${text}」), 等待落地...`);
+            prevHash = null;
+            stableCount = 0;
+            await sleep(3000);
+            continue;
+          }
+        } catch (e) {}
+      }
+
+      const currentHash = simpleHash(screen.data);
+      if (prevHash !== null) {
+        const sim = hashSimilarity(prevHash, currentHash);
+        if (sim > 0.92) {
+          stableCount++;
+          if (stableCount >= 3) {
+            log('✅ 畫面穩定, 已落地');
+            await sleep(3000);
+            return true;
+          }
+        } else {
+          stableCount = 0;
+        }
+      }
+      prevHash = currentHash;
+    } catch (e) {}
+    await sleep(2000);
+  }
+
+  log('⚠ 落地等待超時, 強行繼續', 'warn');
+  await sleep(5000);
   return false;
 }
 
@@ -629,8 +735,8 @@ async function detectAndPickupAll(maxCycles = 5) {
 
     const itemNames = await findAllItemNames();
     if (itemNames.length > 0) {
-      const uiw = 1920;
-      const uih = 1080;
+      const uiw = _screenW || 1920;
+      const uih = _screenH || 1080;
       const lootRegion = { x: Math.round(uiw * 0.45), y: Math.round(uih * 0.15), w: Math.round(uiw * 0.50), h: Math.round(uih * 0.70) };
 
       for (const item of itemNames) {
@@ -747,11 +853,14 @@ async function navigateToward(targetX, targetY, durationMs = MOVE_STEP_MS) {
   const screen = vision.captureScreen();
   const w = screen?.width || 1920;
   const h = screen?.height || 1080;
+  // Scale input coordinates (designed for 1920x1080) to actual resolution
+  const sx = Math.round(targetX / 1920 * w);
+  const sy = Math.round(targetY / 1080 * h);
   const cx = w / 2;
   const cy = h / 2;
 
-  const dx = targetX - cx;
-  const dy = targetY - cy;
+  const dx = sx - cx;
+  const dy = sy - cy;
 
   if (Math.abs(dx) > 50) {
     input.mouseMoveRelative(Math.round(dx * 0.3), 0);
@@ -879,8 +988,8 @@ async function navigateToNearestExtraction(extractions, currentX, currentY) {
 
 async function handleDeathOrResult() {
   log('  檢查是否已陣亡或結算...');
-  const deathTexts = ['陣亡', '死亡', '淘汰', 'Eliminated', 'KIA', '倒地'];
-  const resultTexts = ['結算', '排名', 'Result', 'Summary', '獎勵', 'Rewards'];
+  const deathTexts = ['陣亡', '死亡', '淘汰', 'Eliminated', 'KIA', '倒地', '被淘汰'];
+  const resultTexts = ['結算', '排名', 'Result', 'Summary', '獎勵', 'Rewards', 'Team Eliminated'];
 
   for (const texts of [deathTexts, resultTexts]) {
     for (const text of texts) {
@@ -888,12 +997,45 @@ async function handleDeathOrResult() {
         const result = await vision.findTextOnScreen(text, null, { fuzzy: true });
         if (result.found) {
           log(`  偵測到「${text}」`);
+          await handleDeathActions();
           return true;
         }
       } catch (e) {}
     }
   }
   return false;
+}
+
+async function handleDeathActions() {
+  log('  執行陣亡後處理...');
+  const deathButtonTexts = [
+    '返回大廳', '回大廳', 'To Lobby', 'Lobby',
+    '觀戰', 'Spectate', '觀看',
+    '保險回購', '回購', 'Buyback',
+    '死亡回放', 'Kill Cam', '回放',
+    '繼續', 'Continue', '下一步', 'Next',
+    '確認', '確定', 'OK', '關閉',
+  ];
+  for (let attempt = 0; attempt < 8; attempt++) {
+    let clicked = false;
+    for (const text of deathButtonTexts) {
+      try {
+        const result = await vision.findTextOnScreen(text, null, { fuzzy: true });
+        if (result.found) {
+          log(`    點擊陣亡畫面按鈕: 「${text}」 @ (${result.x}, ${result.y})`);
+          await input.click(result.x, result.y);
+          await sleep(1500);
+          clicked = true;
+          break;
+        }
+      } catch (e) {}
+    }
+    if (!clicked) {
+      log('  陣亡畫面按鈕處理完成');
+      return;
+    }
+    await sleep(1000);
+  }
 }
 
 async function handleGearScreen() {
@@ -1117,6 +1259,18 @@ async function run(config = {}) {
     log('\n--- Phase 2: 清除殘留彈窗 ---');
     await dismissAllDialogs(10);
 
+    // Maintenance detection after dialog dismiss
+    for (const mt of MAINTENANCE_DETECT_TEXTS) {
+      try {
+        const maintCheck = await vision.findTextOnScreen(mt, null, { fuzzy: true });
+        if (maintCheck.found) {
+          throw new Error(`伺服器維護中 (偵測到「${mt}」)`);
+        }
+      } catch (e) {
+        if (e.message.includes('伺服器維護中')) throw e;
+      }
+    }
+
     log('\n--- Phase 3: 選擇模式 (戰術撤離) ---');
     const modeFound = await clickTextAlternative('戰術撤離', ['戰術', '撤離', 'Tactical', '全面戰場'], '模式選擇', MAX_RETRY);
     if (!modeFound) log('無法選擇模式，可能已在正確畫面', 'warn');
@@ -1128,7 +1282,8 @@ async function run(config = {}) {
     await input.sleep(2000);
 
     log('\n--- Phase 5: 難度選擇 ---');
-    const region = { x: 300, y: 200, w: 650, h: 400 };
+    const diffRgn = sc(300, 200);
+    const region = { x: diffRgn.x, y: diffRgn.y, w: Math.round(650 / 1920 * _screenW), h: Math.round(400 / 1080 * _screenH) };
     if (diffInfo && diffInfo.forbidden) {
       throw new Error(`安全中斷：${difficultyTarget} 已被管理員禁用`);
     }
@@ -1159,7 +1314,8 @@ async function run(config = {}) {
     await input.sleep(1500);
 
     log('\n--- Phase 6: 安全反向校驗 ---');
-    await scanSafetyChecks(mapInfo.safety_checks, { x: 0, y: 0, w: 1920, h: 1080 });
+    const { x: scX, y: scY } = sc(0, 0);
+    await scanSafetyChecks(mapInfo.safety_checks, { x: scX, y: scY, w: _screenW, h: _screenH });
 
     let matchRetries = 0;
     while (matchRetries < MATCH_RETRY_LIMIT) {
@@ -1174,7 +1330,7 @@ async function run(config = {}) {
             await clickTextWithRetry(mapInfo.start_button, null, '開始匹配', 8);
           } catch (e2) {
             log(`最終嘗試: 點擊螢幕中央...`, 'warn');
-            await input.click(960, 540);
+            await input.click(pctX(0.5), pctY(0.5));
             await input.sleep(2000);
             try {
               await findAndClickCandidates(['匹配', '開始', 'Join'], null, '匹配');
@@ -1192,8 +1348,9 @@ async function run(config = {}) {
 
         await waitForMatchFound();
         await selectOperator();
-        await waitForLoading();
         await handleGearScreen();
+        await waitForLoading();
+        await waitForLanding();
         await playMatch(lootZones, extractions, strategy);
         await handlePostMatch();
         await dismissAllDialogs(10);
@@ -1291,6 +1448,22 @@ async function main(config = {}) {
       continue;
     }
 
+    // Maintenance detection in main loop
+    let maintFound = false;
+    for (const mt of MAINTENANCE_DETECT_TEXTS) {
+      try {
+        const maintScreen = await vision.findTextOnScreen(mt, null, { fuzzy: true });
+        if (maintScreen.found) {
+          log(`⚠ 偵測到維護畫面 (「${mt}」), 等待 120 秒後重試`, 'warn');
+          consecutiveErrors = 0;
+          await sleep(120000);
+          maintFound = true;
+          break;
+        }
+      } catch (e) {}
+    }
+    if (maintFound) continue;
+
     const inLobby = await ensureInLobby(config);
     if (!inLobby) {
       log('⚠ 不在大廳, 嘗試恢復...', 'warn');
@@ -1319,6 +1492,17 @@ async function main(config = {}) {
       sessionStats.total_matches++;
       sessionStats.failed_matches++;
       log(`❌ 第 ${matchCount} 局失敗: ${err.message}`, 'error');
+
+      const isMaintenance = MAINTENANCE_DETECT_TEXTS.some(mt => err.message.includes(mt));
+      if (isMaintenance) {
+        log('⚠ 偵測到維護/伺服器問題, 暫停 120 秒後重試', 'warn');
+        consecutiveErrors = 0;
+        stopStuckDetection();
+        await dismissAllDialogs(10);
+        await sleep(120000);
+        continue;
+      }
+
       consecutiveErrors++;
       stopStuckDetection();
 

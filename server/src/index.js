@@ -45,6 +45,21 @@ app.get('/ws', (req, res) => {
 app.use('/api/web', express.static(path.join(__dirname, '..', '..', 'web')));
 app.get('/', (req, res) => res.redirect('/api/web/'));
 
+// Download agent zip (no auth required so anyone can download)
+const { execSync } = require('child_process');
+const fs = require('fs');
+const agentDir = path.join(__dirname, '..', '..', 'agent');
+app.get('/api/download-agent', async (req, res) => {
+  const zipPath = path.join(__dirname, '..', 'agent-download.zip');
+  try {
+    if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
+    execSync(`powershell -NoProfile -Command "Compress-Archive -Path '${agentDir}\\*' -DestinationPath '${zipPath}' -Force"`, { timeout: 30000 });
+    res.download(zipPath, 'delta-agent.zip');
+  } catch (e) {
+    res.status(500).json({ error: '打包失敗', detail: e.message });
+  }
+});
+
 // Auth middleware for API routes
 app.use('/api', authMiddleware);
 
