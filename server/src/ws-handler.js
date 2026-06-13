@@ -130,8 +130,6 @@ function handleTaskResult(ws, payload) {
 
   if (stage === AgentStages.STAGE_4_SUCCESS) {
     TaskModel.updateStatus(task_id, 'SUCCESS');
-    AccountModel.releaseNode(task.account_id);
-    AgentModel.setStatus(task.node_id, 'ONLINE');
     AccountModel.addMatchResult(task.account_id, payload.earnings || 0);
     logger.info(`Task SUCCESS: ${task_id.slice(0,8)} account=${task.account_id.slice(0,8)}`);
 
@@ -139,8 +137,6 @@ function handleTaskResult(ws, payload) {
     tryAutoRotate(task.node_id, task.account_id, task_id, ws);
   } else if (stage === AgentStages.STAGE_4_FAILED) {
     TaskModel.updateStatus(task_id, 'FAILED', error_message);
-    AccountModel.releaseNode(task.account_id);
-    AgentModel.setStatus(task.node_id, 'ONLINE');
     logger.warn(`Task FAILED: ${task_id.slice(0,8)} reason=${error_message}`);
   } else if (stage === AgentStages.SCRIPT_LOG) {
     logger.info(`[Script ${task_id.slice(0,8)}] ${payload.message || error_message || ''}`);
@@ -151,14 +147,7 @@ function handleTaskResult(ws, payload) {
 
 function handleCredentialExpired(ws, payload) {
   const { account_id, error_message } = payload;
-  AccountModel.setExpired(account_id);
-  const tasks = TaskModel.getByNode(ws.nodeId);
-  for (const task of tasks) {
-    if (task.account_id === account_id) {
-      TaskModel.updateStatus(task.task_id, 'FAILED', error_message || 'Credentials expired');
-    }
-  }
-  logger.warn(`Credential expired: ${account_id.slice(0,8)}`);
+  logger.warn(`Credential issue: ${account_id.slice(0,8)} ${error_message || ''}`);
 }
 
 function isWithinSchedule(rotation) {
@@ -221,7 +210,6 @@ function tryAutoRotate(nodeId, completedAccountId, completedTaskId, agentWs) {
           script_name: 'farm.js',
           map: 'zero_dam',
           difficulty: '普通模式',
-          mission: null,
           loot_strategy: null,
           max_risk: null,
           credential: {
@@ -312,7 +300,6 @@ function dispatchTask(ws, task) {
   const scriptConfig = task.script_name ? {
     map: task.map || 'zero_dam',
     difficulty: task.difficulty || '普通模式',
-    mission: task.mission || null,
     loot_strategy: task.loot_strategy || null,
     max_risk: task.max_risk || null,
   } : {};

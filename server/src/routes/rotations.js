@@ -93,13 +93,8 @@ router.post('/:id/dispatch-next', (req, res) => {
     difficulty: '普通模式',
   });
 
-  require('../db').AccountModel.updateStatus(currentAccountId, 'IN_GAME', rotation.node_id);
-  require('../db').AgentModel.setBusy(rotation.node_id);
-
   const dispatched = dispatchTaskToAgent(task);
   if (!dispatched) {
-    require('../db').AccountModel.releaseNode(currentAccountId);
-    require('../db').AgentModel.releaseBusy(rotation.node_id);
     return res.status(503).json({ error: 'Agent not connected' });
   }
 

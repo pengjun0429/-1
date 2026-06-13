@@ -74,8 +74,6 @@ router.patch('/:id/status', (req, res) => {
   const validStatuses = ['READY', 'IN_GAME', 'EXPIRED', 'BANNED', 'SUSPENDED', 'MAINTENANCE'];
   if (!validStatuses.includes(status))
     return res.status(400).json({ error: `Invalid status: ${status}` });
-  if (account.current_status === 'IN_GAME' && status !== 'READY')
-    return res.status(409).json({ error: 'Account is in game, cancel task first' });
   AccountModel.updateStatus(req.params.id, status, status === 'IN_GAME' ? account.assigned_node_id : null);
   res.json(AccountModel.getById(req.params.id));
 });
@@ -87,7 +85,7 @@ router.post('/batch-delete', (req, res) => {
   let deleted = 0, skipped = 0;
   for (const id of account_ids) {
     const a = AccountModel.getById(id);
-    if (!a || a.current_status === 'IN_GAME') { skipped++; continue; }
+    if (!a) { skipped++; continue; }
     AccountModel.delete(id);
     deleted++;
   }
@@ -99,8 +97,6 @@ router.delete('/:id', (req, res) => {
   if (!account) return res.status(404).json({ error: 'Account not found' });
   if (account.user_id && account.user_id !== req.user.user_id && req.user.role !== 'admin')
     return res.status(403).json({ error: 'Not your account' });
-  if (account.current_status === 'IN_GAME')
-    return res.status(409).json({ error: 'Cannot delete account currently in game' });
   AccountModel.delete(req.params.id);
   res.json({ success: true });
 });
@@ -125,7 +121,6 @@ router.put('/:id/credential', (req, res) => {
   if (!target_path || !credential_blob)
     return res.status(400).json({ error: 'target_path and credential_blob are required' });
   CredentialModel.upsert({ account_id: req.params.id, storage_type, target_path, credential_blob, expires_at });
-  AccountModel.updateStatus(req.params.id, 'READY', null);
   res.json(CredentialModel.getByAccount(req.params.id));
 });
 

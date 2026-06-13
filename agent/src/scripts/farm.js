@@ -881,17 +881,36 @@ async function handleDeathOrResult() {
   return false;
 }
 
+async function handleGearScreen() {
+  log('\n--- 戰備/準備畫面處理 ---');
+  const gearTexts = ['戰備', '準備', 'Ready', '開始行動', '進入', 'Enter', '部署', 'Deploy', '確認', 'OK', '開始'];
+  for (let attempt = 0; attempt < 5; attempt++) {
+    let clicked = false;
+    for (const text of gearTexts) {
+      try {
+        const result = await vision.findTextOnScreen(text, null, { fuzzy: true });
+        if (result.found) {
+          log(`  點擊「${text}」 @ (${result.x}, ${result.y})`);
+          await input.click(result.x, result.y);
+          await sleep(1500);
+          clicked = true;
+          break;
+        }
+      } catch (e) {}
+    }
+    if (!clicked) {
+      log('  無戰備畫面需要處理');
+      return;
+    }
+    await sleep(1000);
+  }
+  log('  戰備畫面處理完成');
+}
+
 async function playMatch(lootZones, extractions, strategy) {
   log('\n--- 局內自動操作 (In-Game Gameplay) ---');
 
   await sleep(5000);
-
-  if (strategy.priority === 'mission') {
-    log('任務優先模式: 快速搜刮後撤離');
-    await exploreLootZone(lootZones[0]);
-    await navigateToNearestExtraction(extractions, 960, 540);
-    return;
-  }
 
   const isAggressive = strategy.priority === 'max_value';
   const isSafe = strategy.priority === 'safety';
@@ -1035,7 +1054,6 @@ async function checkGameAlive() {
 async function run(config = {}) {
   const mapTarget = config.map || 'zero_dam';
   const difficultyTarget = config.difficulty || '普通模式';
-  const missionId = config.mission || 'tactical_evac';
   const lootStrategy = config.loot_strategy || 'speed';
   const maxRisk = config.max_risk || 'medium';
 
@@ -1043,7 +1061,6 @@ async function run(config = {}) {
   if (!mapInfo) throw new Error(`未知地圖: ${mapTarget}`);
 
   const diffInfo = maps.getDifficultyInfo(mapTarget, difficultyTarget);
-  const mission = maps.getMission(mapTarget, missionId) || maps.getDefaultMission(mapTarget);
   const lootZones = maps.getLootZones(mapTarget, lootStrategy, maxRisk);
   const extractions = maps.getExtractions(mapTarget);
   const strategy = maps.LOOT_STRATEGIES[lootStrategy] || maps.LOOT_STRATEGIES.speed;
@@ -1054,7 +1071,7 @@ async function run(config = {}) {
   log('');
   log('╔══════════════════════════════════════════════╗');
   log(`║  第 ${String(matchCount).padStart(3)} 局  |  ${mapInfo.display}  |  ${difficultyTarget.padEnd(8)}  ║`);
-  log(`║  ${mission.display.padEnd(12)} | ${strategy.display.padEnd(10)} | ${lootZones.length} 個搜刮點    ║`);
+  log(`║  ${strategy.display.padEnd(14)} | ${lootZones.length} 個搜刮點                 ║`);
   log('╚══════════════════════════════════════════════╝');
 
   log('\n--- Phase 1: 等待遊戲就緒 ---');
@@ -1071,21 +1088,12 @@ async function run(config = {}) {
     log('\n--- Phase 2: 清除殘留彈窗 ---');
     await dismissAllDialogs(5);
 
-    log('\n--- Phase 3: 選擇模式 ---');
-    const menuFound = await clickTextAlternative(mission.display, mission.ocr_text, mission.display);
-    if (!menuFound) {
-      log(`嘗試直接點擊主選單「${mapInfo.display}」替代方案...`, 'warn');
-      const altFound = await clickTextAlternative(mapInfo.display, mapInfo.alternatives, mapInfo.display, MAX_RETRY);
-      if (!altFound) throw new Error(`無法進入模式選單 (已嘗試所有方案)`);
-    }
-    await input.sleep(3000);
-
-    log('\n--- Phase 4: 地圖選擇 ---');
+    log('\n--- Phase 3: 地圖選擇 ---');
     const mapFound = await clickTextAlternative(mapInfo.display, mapInfo.alternatives, mapInfo.display);
     if (!mapFound) throw new Error(`無法找到地圖「${mapInfo.display}」(已嘗試所有替代方案)`);
     await input.sleep(2000);
 
-    log('\n--- Phase 5: 難度選擇 ---');
+    log('\n--- Phase 4: 難度選擇 ---');
     const region = { x: 300, y: 200, w: 650, h: 400 };
     if (diffInfo && diffInfo.forbidden) {
       throw new Error(`安全中斷：${difficultyTarget} 已被管理員禁用`);
@@ -1116,10 +1124,10 @@ async function run(config = {}) {
     }
     await input.sleep(1500);
 
-    log('\n--- Phase 6: 安全反向校驗 ---');
+    log('\n--- Phase 5: 安全反向校驗 ---');
     await scanSafetyChecks(mapInfo.safety_checks, { x: 0, y: 0, w: 1920, h: 1080 });
 
-    log('\n--- Phase 7: 開始匹配 ---');
+    log('\n--- Phase 6: 開始匹配 ---');
     try {
       await clickTextWithRetry(mapInfo.start_button, null, '開始匹配');
     } catch (e) {
@@ -1148,6 +1156,7 @@ async function run(config = {}) {
     await waitForMatchFound();
     await selectOperator();
     await waitForLoading();
+    await handleGearScreen();
     await playMatch(lootZones, extractions, strategy);
     await handlePostMatch();
     await dismissAllDialogs(10);
@@ -1162,7 +1171,6 @@ async function run(config = {}) {
       success: true,
       map: mapInfo.display,
       difficulty: difficultyTarget,
-      mission: mission.display,
       loot_strategy: strategy.display,
       match_count: matchCount,
       duration_sec: matchDuration,
@@ -1193,7 +1201,6 @@ async function main(config = {}) {
   log('╠══════════════════════════════════════════════════════╣');
   log(`║  地圖: ${(config.map || 'zero_dam').padEnd(20)}                ║`);
   log(`║  難度: ${(config.difficulty || '普通模式').padEnd(20)}            ║`);
-  log(`║  任務: ${(config.mission || '預設').padEnd(20)}                  ║`);
   log(`║  策略: ${(config.loot_strategy || 'speed').padEnd(20)}           ║`);
   log(`║  最大對局: ${(maxMatches > 0 ? maxMatches + ' 局' : '無限制').padEnd(14)}         ║`);
   log(`║  最長運行: ${(maxRuntimeMin > 0 ? maxRuntimeMin + ' 分鐘' : '無限制').padEnd(14)}       ║`);
@@ -1323,7 +1330,6 @@ async function main(config = {}) {
 }
 
 const MATCH_FLOW = {
-  ENTER_TACTICAL_EVAC: { menu: '戰術撤離', alternatives: ['戰術', '撤離', 'tactical'] },
   MAP_SELECTION: { maps: maps.MAPS },
   DIFFICULTY_SELECTION: {
     allowed: maps.getAllowedDifficulties('zero_dam'),
