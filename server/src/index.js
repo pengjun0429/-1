@@ -49,11 +49,13 @@ app.get('/', (req, res) => res.redirect('/api/web/'));
 const { execSync } = require('child_process');
 const fs = require('fs');
 const agentDir = path.join(__dirname, '..', '..', 'agent');
+const sharedDir = path.join(__dirname, '..', '..', 'shared');
 app.get('/api/download-agent', async (req, res) => {
   const zipPath = path.join(__dirname, '..', 'agent-download.zip');
   try {
     if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
-    execSync(`powershell -NoProfile -Command "Compress-Archive -Path '${agentDir}\\*' -DestinationPath '${zipPath}' -Force"`, { timeout: 30000 });
+    // Include agent source + shared protocol in the zip so import paths resolve correctly
+    execSync(`powershell -NoProfile -Command "Compress-Archive -Path '${agentDir}\\*', '${sharedDir}' -DestinationPath '${zipPath}' -Force"`, { timeout: 30000 });
     res.download(zipPath, 'delta-agent.zip');
   } catch (e) {
     res.status(500).json({ error: '打包失敗', detail: e.message });

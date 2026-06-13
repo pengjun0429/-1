@@ -1,5 +1,5 @@
 const path = require('path');
-const { MessageTypes, AgentStages } = require('../../../shared/protocol');
+const { MessageTypes, AgentStages } = require('../../shared/protocol');
 const { checkForUpdates } = require('./updater');
 
 const SCRIPTS_DIR = __dirname;

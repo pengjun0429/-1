@@ -1,7 +1,7 @@
 const { WebSocket } = require('ws');
 const os = require('os');
 const { v4: uuidv4 } = require('uuid');
-const { MessageTypes, AgentStages } = require('../../shared/protocol');
+const { MessageTypes, AgentStages } = require('../shared/protocol');
 const { killProcesses } = require('./process');
 const { inject, clearGameCache } = require('./injector');
 const { launch } = require('./launcher');
