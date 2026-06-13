@@ -58,13 +58,13 @@ app.get('/api/download-agent', async (req, res) => {
     }
     const tmpZip = path.join(os.tmpdir(), `agent-${Date.now()}.zip`);
     const output = fs.createWriteStream(tmpZip);
-    const archive = archiver('zip', { zlib: { level: 9 } });
+    const archive = new archiver.ZipArchive();
     await new Promise((resolve, reject) => {
       output.on('close', resolve);
       archive.on('error', reject);
       archive.pipe(output);
       archive.directory(agentDir, false);
-      archive.finalize();
+      archive.finalize().catch(reject);
     });
     res.download(tmpZip, 'delta-agent.zip', () => {
       try { fs.unlinkSync(tmpZip); } catch (e) {}
