@@ -221,6 +221,9 @@ function tryAutoRotate(nodeId, completedAccountId, completedTaskId, agentWs) {
           script_name: 'farm.js',
           map: 'zero_dam',
           difficulty: '普通模式',
+          mission: null,
+          loot_strategy: null,
+          max_risk: null,
           credential: {
             storage_type: cred.storage_type,
             target_path: cred.target_path,
@@ -309,6 +312,9 @@ function dispatchTask(ws, task) {
   const scriptConfig = task.script_name ? {
     map: task.map || 'zero_dam',
     difficulty: task.difficulty || '普通模式',
+    mission: task.mission || null,
+    loot_strategy: task.loot_strategy || null,
+    max_risk: task.max_risk || null,
   } : {};
 
   const command = {

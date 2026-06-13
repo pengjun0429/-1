@@ -730,9 +730,12 @@ async function batchAssignAccount() {
   if (!accountId) { addBatchLog('請選擇帳號'); return; }
   const map = document.getElementById('batchMap')?.value || 'zero_dam';
   const diff = document.getElementById('batchDifficulty')?.value || '普通模式';
+  const mission = document.getElementById('batchMission')?.value || null;
+  const loot_strategy = document.getElementById('batchLootStrategy')?.value || null;
+  const max_risk = document.getElementById('batchMaxRisk')?.value || null;
   let success = 0, fail = 0;
   for (const nodeId of nodeIds) {
-    try { await api('POST', '/tasks', { account_id: accountId, node_id: nodeId, script_name: 'farm.js', map, difficulty: diff }); success++; }
+    try { await api('POST', '/tasks', { account_id: accountId, node_id: nodeId, script_name: 'farm.js', map, difficulty: diff, mission, loot_strategy, max_risk }); success++; }
     catch(e) { fail++; }
   }
   addBatchLog(`指派完成: ${success} 成功, ${fail} 失敗`);
@@ -746,12 +749,15 @@ async function batchLaunch() {
   const script = document.getElementById('batchScript').value.trim() || 'farm.js';
   const map = document.getElementById('batchMap')?.value || 'zero_dam';
   const diff = document.getElementById('batchDifficulty')?.value || '普通模式';
+  const mission = document.getElementById('batchMission')?.value || null;
+  const loot_strategy = document.getElementById('batchLootStrategy')?.value || null;
+  const max_risk = document.getElementById('batchMaxRisk')?.value || null;
   let success = 0, fail = 0;
   for (const nodeId of nodeIds) {
     try {
       const acct = accounts.find(a => a.assigned_node_id === nodeId);
       if (!acct) { fail++; continue; }
-      await api('POST', '/tasks', { account_id: acct.account_id, node_id: nodeId, script_name: script, map, difficulty: diff });
+      await api('POST', '/tasks', { account_id: acct.account_id, node_id: nodeId, script_name: script, map, difficulty: diff, mission, loot_strategy, max_risk });
       success++;
     } catch(e) { fail++; }
   }
@@ -1118,6 +1124,9 @@ async function executeMatrixPairing() {
     const groupNodes = nodes.filter(n => n.group_id === devGroupId && n.status === 'ONLINE');
 
     const pairsToDispatch = Math.min(groupAccounts.length, groupNodes.length);
+    const mission = document.getElementById('batchMission')?.value || null;
+    const loot_strategy = document.getElementById('batchLootStrategy')?.value || null;
+    const max_risk = document.getElementById('batchMaxRisk')?.value || null;
     for (let i = 0; i < pairsToDispatch; i++) {
       const acct = groupAccounts[i];
       const node = groupNodes[i];
@@ -1128,6 +1137,7 @@ async function executeMatrixPairing() {
           script_name: 'farm.js',
           map: 'zero_dam',
           difficulty: '普通模式',
+          mission, loot_strategy, max_risk,
         });
         totalDispatched++;
       } catch(e) { totalSkipped++; }
@@ -1238,12 +1248,36 @@ async function showLoginFlow(accountId) {
       <select id="loginMapSelect">
         <option value="zero_dam">零號大壩</option>
         <option value="long_zone">長弓溪谷</option>
-        <option value="space_city">太空都市</option>
       </select>
     </div>
     <div class="form-group"><label>難度模式</label>
       <select id="loginDiffSelect">
         <option value="普通模式">普通模式</option>
+      </select>
+    </div>
+    <div class="form-group"><label>任務模式</label>
+      <select id="loginMissionSelect">
+        <option value="">預設</option>
+        <option value="tactical_evac">戰術撤離</option>
+        <option value="boss_hunt">首領獵殺</option>
+        <option value="data_scan">資料掃描</option>
+        <option value="supply_dispatch">補給派遣</option>
+        <option value="elite_patrol">精銳巡邏</option>
+      </select>
+    </div>
+    <div class="form-group"><label>搜刮策略</label>
+      <select id="loginLootStrategy">
+        <option value="speed">速刷撤離</option>
+        <option value="safe">穩健搜索</option>
+        <option value="aggressive">激進搜刮</option>
+        <option value="mission">任務優先</option>
+      </select>
+    </div>
+    <div class="form-group"><label>最大風險</label>
+      <select id="loginMaxRisk">
+        <option value="low">低</option>
+        <option value="medium" selected>中</option>
+        <option value="high">高（全區域）</option>
       </select>
     </div>
     <div class="form-actions">
@@ -1258,6 +1292,9 @@ async function startLogin(accountId) {
   const scriptName = document.getElementById('loginScriptSelect')?.value || null;
   const map = document.getElementById('loginMapSelect')?.value || 'zero_dam';
   const diff = document.getElementById('loginDiffSelect')?.value || '普通模式';
+  const mission = document.getElementById('loginMissionSelect')?.value || null;
+  const loot_strategy = document.getElementById('loginLootStrategy')?.value || null;
+  const max_risk = document.getElementById('loginMaxRisk')?.value || null;
 
   if (!nodeId) { addBatchLog('登入失敗：未選擇設備'); return; }
 
@@ -1273,6 +1310,9 @@ async function startLogin(accountId) {
       script_name: scriptName,
       map,
       difficulty: diff,
+      mission,
+      loot_strategy,
+      max_risk,
     });
     activeLoginTaskId = result.task_id;
     updateLoginProgress('DISPATCHED', true);

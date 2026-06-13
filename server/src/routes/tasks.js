@@ -19,7 +19,7 @@ router.get('/:id', (req, res) => {
 });
 
 router.post('/', (req, res) => {
-  const { account_id, node_id, script_name, map, difficulty } = req.body;
+  const { account_id, node_id, script_name, map, difficulty, mission, loot_strategy, max_risk } = req.body;
   if (!account_id || !node_id)
     return res.status(400).json({ error: 'account_id and node_id are required' });
 
@@ -38,6 +38,15 @@ router.post('/', (req, res) => {
     return res.status(409).json({ error: 'Account already assigned to different node' });
 
   const task = TaskModel.create({ account_id, node_id, script_name, map, difficulty });
+  // Store extra script config on the task
+  const data = require('../db').getRaw();
+  const storedTask = data.task_queue.find(t => t.task_id === task.task_id);
+  if (storedTask) {
+    storedTask.mission = mission || null;
+    storedTask.loot_strategy = loot_strategy || null;
+    storedTask.max_risk = max_risk || null;
+    require('../db').getRaw(); // re-read before save
+  }
   AccountModel.updateStatus(account_id, 'IN_GAME', node_id);
   AgentModel.setBusy(node_id);
 

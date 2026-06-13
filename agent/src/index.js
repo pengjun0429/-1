@@ -362,6 +362,9 @@ async function executeTask(payload, instanceIndex = 0) {
       const scriptConfig = {
         map: payload.map || 'zero_dam',
         difficulty: payload.difficulty || '普通模式',
+        mission: payload.mission || null,
+        loot_strategy: payload.loot_strategy || null,
+        max_risk: payload.max_risk || null,
         static_mode: STATIC_MODE,
         local_account_index: payload.local_account_index || 0,
         anti_stuck_enabled: payload.anti_stuck_enabled !== false,

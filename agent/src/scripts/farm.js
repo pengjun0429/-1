@@ -1,20 +1,37 @@
 const vision = require('./vision');
 const input = require('./input');
+const maps = require('./maps');
 
 const MAX_RETRY = 15;
 const RETRY_DELAY = 2000;
 const POST_CLICK_DELAY = 1500;
 const DEGRADE_THRESHOLD = 8;
 
-// Anti-stuck constants
 const STUCK_CHECK_INTERVAL = 15000;
 const STUCK_TIMEOUT = 120000;
 const SCREENSHOT_SIMILARITY_THRESHOLD = 0.95;
+const MATCH_WAIT_TIMEOUT = 300000;
+const LOADING_TIMEOUT = 180000;
+const LOOT_SEARCH_CYCLES = 3;
+const MOVE_STEP_MS = 3000;
+const INTERACT_COOLDOWN = 2000;
+const LOOT_ZONE_STAY_MS = 15000;
 
 let logCallback = null;
 let matchCount = 0;
 let lastScreenHash = null;
 let stuckTimer = null;
+
+const POST_MATCH_TEXTS = [
+  '返回大廳', '繼續', 'Continue', '返回',
+  '確認', '確定', 'OK', '大廳',
+  '結算', '獎勵', '獎品', 'Rewards',
+  '跳過', 'Skip', '下一頁', 'Next',
+];
+
+const OPERATOR_CONFIRM_TEXTS = [
+  '確認', '準備', 'Ready', '開始', '鎖定', 'Lock',
+];
 
 function log(msg, level = 'info') {
   const line = `[Farm] ${msg}`;
@@ -28,7 +45,6 @@ function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-// === Anti-Stuck Detection ===
 function startStuckDetection(taskId) {
   lastScreenHash = null;
   let stuckStartTime = null;
@@ -45,7 +61,7 @@ function startStuckDetection(taskId) {
           if (stuckStartTime === null) {
             stuckStartTime = Date.now();
           } else if (Date.now() - stuckStartTime > STUCK_TIMEOUT) {
-            log(`⚠ 防卡死觸發: 畫面 ${STUCK_TIMEOUT / 1000} 秒無變化 (相似度 ${(similarity * 100).toFixed(1)}%)`, 'error');
+            log(` 防卡死觸發: 畫面 ${STUCK_TIMEOUT / 1000} 秒無變化 (相似度 ${(similarity * 100).toFixed(1)}%)`, 'error');
             if (logCallback) logCallback('[Anti-Stuck] 畫面靜止超過 2 分鐘，執行逃脫', 'error');
             await performStuckEscape(taskId);
             stuckStartTime = null;
@@ -61,9 +77,7 @@ function startStuckDetection(taskId) {
         }
       }
       lastScreenHash = currentHash;
-    } catch (e) {
-      // Screen capture might fail during loading screens
-    }
+    } catch (e) {}
   }, STUCK_CHECK_INTERVAL);
 }
 
@@ -77,7 +91,6 @@ function stopStuckDetection() {
 
 function simpleHash(data) {
   if (!data || data.length === 0) return '0';
-  // Sample pixels for fast comparison
   let hash = 0;
   const step = Math.max(1, Math.floor(data.length / 256));
   for (let i = 0; i < data.length; i += step) {
@@ -89,7 +102,6 @@ function simpleHash(data) {
 
 function hashSimilarity(h1, h2) {
   if (h1 === h2) return 1.0;
-  // Simple character-level similarity for hash strings
   let matches = 0;
   const len = Math.min(h1.length, h2.length);
   for (let i = 0; i < len; i++) {
@@ -101,12 +113,10 @@ function hashSimilarity(h1, h2) {
 async function performStuckEscape(taskId) {
   log('執行卡死逃脫程序...', 'warn');
   try {
-    // Try pressing Escape first
     log('按壓 Escape 鍵...');
     await input.pressKey('Escape');
     await sleep(2000);
 
-    // Check if we're back in game
     const screen = vision.captureScreen();
     if (screen && screen.data) {
       const currentHash = simpleHash(screen.data);
@@ -116,11 +126,9 @@ async function performStuckEscape(taskId) {
       }
     }
 
-    // Esc didn't work, kill game process
     log('Escape 無效，強制終止遊戲程序', 'error');
     const { killProcesses } = require('../process');
     killProcesses();
-
     if (logCallback) logCallback('[Anti-Stuck] 遊戲已強制終止', 'error');
   } catch (e) {
     log(`逃脫程序異常: ${e.message}`, 'error');
@@ -129,29 +137,22 @@ async function performStuckEscape(taskId) {
   }
 }
 
-// === Random Idle ===
 async function performRandomIdle(config) {
   if (!config.random_idle_enabled) return;
-
   const minSec = config.idle_min_sec || 180;
   const maxSec = config.idle_max_sec || 480;
   const idleSec = minSec + Math.floor(Math.random() * (maxSec - minSec + 1));
-
   log(`⏸ 本局完成，隨機休息 ${idleSec} 秒 (${Math.round(idleSec / 60)} 分鐘)...`);
   if (logCallback) logCallback(`[Idle] 休息 ${idleSec} 秒模擬真人`, 'info');
-
   const start = Date.now();
   while (Date.now() - start < idleSec * 1000) {
     await sleep(5000);
     const elapsed = Math.round((Date.now() - start) / 1000);
-    if (elapsed % 30 === 0) {
-      log(`  ⏳ 休息中... ${elapsed}/${idleSec} 秒`);
-    }
+    if (elapsed % 30 === 0) log(`  ⏳ 休息中... ${elapsed}/${idleSec} 秒`);
   }
-  log(`✅ 休息結束`);
+  log('✅ 休息結束');
 }
 
-// === Existing Farm Logic ===
 async function waitForGameReady(timeoutMs = 90000) {
   log('等待遊戲畫面載入...');
   const deadline = Date.now() + timeoutMs;
@@ -173,10 +174,8 @@ async function waitForGameReady(timeoutMs = 90000) {
 async function clickTextWithRetry(targetText, region = null, label = null, maxRetries = MAX_RETRY) {
   const tag = label || targetText;
   let lastError = null;
-
   for (let i = 0; i < maxRetries; i++) {
     log(`尋找「${tag}」(${i + 1}/${maxRetries})...`);
-
     try {
       if (i >= DEGRADE_THRESHOLD) {
         log(`降級模式: 嘗試模糊匹配「${tag}」...`, 'warn');
@@ -188,7 +187,6 @@ async function clickTextWithRetry(targetText, region = null, label = null, maxRe
           return degradeMatch;
         }
       }
-
       if (i >= DEGRADE_THRESHOLD + 3) {
         log(`寬鬆模式: 嘗試雙擊螢幕中心區域...`, 'warn');
         const centerX = region ? region.x + region.w / 2 : 960;
@@ -197,7 +195,6 @@ async function clickTextWithRetry(targetText, region = null, label = null, maxRe
         await input.sleep(POST_CLICK_DELAY);
         return { found: true, x: centerX, y: centerY, degraded: true };
       }
-
       const pos = await vision.findTextPosition(targetText, region);
       if (pos.found) {
         log(`找到「${tag}」 @ (${pos.x}, ${pos.y})，點擊中...`);
@@ -209,10 +206,8 @@ async function clickTextWithRetry(targetText, region = null, label = null, maxRe
       lastError = e;
       log(`OCR 錯誤: ${e.message}`, 'warn');
     }
-
     await input.sleep(RETRY_DELAY + (i * 500));
   }
-
   throw new Error(`找不到「${tag}」- 已達重試上限 (${maxRetries})`);
 }
 
@@ -222,7 +217,7 @@ async function findTextFlexible(targetText, options = {}) {
     try {
       const result = await vision.findTextOnScreen(targetText, region, { fuzzy });
       if (result.found) return result;
-    } catch (e) { /* retry */ }
+    } catch (e) {}
     await input.sleep(1500);
   }
   return { found: false };
@@ -236,9 +231,7 @@ async function verifyTextAbsent(targetText, region = null, label = null) {
       log(`安全校驗觸發: 發現「${tag}」- 等待 3 秒重驗證...`, 'warn');
       await input.sleep(3000);
       const recheck = await vision.findTextOnScreen(targetText, region);
-      if (recheck.found) {
-        throw new Error(`安全校驗失敗：畫面中發現「${tag}」- 腳本中止`);
-      }
+      if (recheck.found) throw new Error(`安全校驗失敗：畫面中發現「${tag}」- 腳本中止`);
       log(`二次驗證通過：「${tag}」已消失`);
       return true;
     }
@@ -251,185 +244,1093 @@ async function verifyTextAbsent(targetText, region = null, label = null) {
   }
 }
 
-const MATCH_FLOW = {
-  ENTER_TACTICAL_EVAC: { menu: '戰術撤離', alternatives: ['戰術', '撤離', 'tactical'] },
-  MAP_SELECTION: {
-    maps: { zero_dam: { display: '零號大壩', internal: 'zero_dam', alternatives: ['零號', '大壩'] } },
-  },
-  DIFFICULTY_SELECTION: {
-    allowed: ['普通模式'],
-    forbidden: ['機密模式', '絕密模式'],
-  },
-  SAFETY_CHECKS: ['門檻限制警告', '身價不足', '條件不足', '無法匹配'],
-  START_BUTTON: '開始匹配',
+async function clickTextAlternative(text, alternatives, label = null, maxRetries = 5) {
+  const tag = label || text;
+  try {
+    await clickTextWithRetry(text, null, tag);
+    return true;
+  } catch (e) {
+    log(`標準點擊「${tag}」失敗，嘗試替代文字...`, 'warn');
+    for (const alt of alternatives) {
+      try {
+        await clickTextWithRetry(alt, null, alt, maxRetries);
+        return true;
+      } catch (e2) {}
+    }
+    return false;
+  }
+}
+
+async function scanSafetyChecks(safetyChecks, region) {
+  for (const warning of safetyChecks) {
+    try {
+      await verifyTextAbsent(warning, region, warning);
+    } catch (e) {
+      log(`安全校驗攔截: ${e.message}`, 'error');
+      throw e;
+    }
+  }
+  log('所有安全校驗通過，畫面乾淨');
+  return true;
+}
+
+async function findAndClickCandidates(searchTexts, region, label = null) {
+  const tag = label || searchTexts[0];
+  for (const text of searchTexts) {
+    try {
+      const pos = await vision.findTextPosition(text, region);
+      if (pos.found) {
+        log(`找到「${text}」 @ (${pos.x}, ${pos.y})，點擊中...`);
+        await input.click(pos.x, pos.y);
+        await input.sleep(POST_CLICK_DELAY);
+        return pos;
+      }
+    } catch (e) {}
+  }
+  throw new Error(`找不到「${tag}」(已嘗試 ${searchTexts.length} 個候選文字)`);
+}
+
+async function waitForScreenChange(previousHash, timeoutMs = 30000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const screen = vision.captureScreen();
+      if (screen && screen.data) {
+        const currentHash = simpleHash(screen.data);
+        if (previousHash && hashSimilarity(previousHash, currentHash) < 0.85) return currentHash;
+      }
+    } catch (e) {}
+    await sleep(1000);
+  }
+  return null;
+}
+
+async function dismissAllDialogs(maxCycles = 15) {
+  log('清除所有彈窗/對話框...');
+  for (let cycle = 0; cycle < maxCycles; cycle++) {
+    let clicked = false;
+    for (const text of POST_MATCH_TEXTS) {
+      try {
+        const pos = await vision.findTextPosition(text);
+        if (pos.found) {
+          log(`  點擊彈窗: 「${text}」 @ (${pos.x}, ${pos.y})`);
+          await input.click(pos.x, pos.y);
+          await sleep(800);
+          clicked = true;
+          break;
+        }
+      } catch (e) {}
+    }
+    if (!clicked) {
+      if (cycle === 0) log('  無彈窗需要清除');
+      else log(`  所有彈窗已清除 (共 ${cycle} 輪)`);
+      return true;
+    }
+    await sleep(500);
+  }
+  log('  彈窗清除完成 (達到最大輪數)');
+  return true;
+}
+
+async function selectOperator() {
+  log('\n--- 角色選擇 (Operator Selection) ---');
+
+  async function clickOnOperatorCards() {
+    const screen = vision.captureScreen();
+    if (!screen || !screen.data) return false;
+    const w = screen.width || 1920;
+    const h = screen.height || 1080;
+    const positions = [
+      { x: Math.round(w * 0.25), y: Math.round(h * 0.45) },
+      { x: Math.round(w * 0.40), y: Math.round(h * 0.45) },
+      { x: Math.round(w * 0.55), y: Math.round(h * 0.45) },
+      { x: Math.round(w * 0.70), y: Math.round(h * 0.45) },
+      { x: Math.round(w * 0.25), y: Math.round(h * 0.60) },
+      { x: Math.round(w * 0.40), y: Math.round(h * 0.60) },
+      { x: Math.round(w * 0.55), y: Math.round(h * 0.60) },
+      { x: Math.round(w * 0.70), y: Math.round(h * 0.60) },
+    ];
+    for (const pos of positions) {
+      await input.click(pos.x, pos.y);
+      await sleep(300);
+    }
+    return true;
+  }
+
+  await clickOnOperatorCards();
+  await sleep(1000);
+
+  const confirmed = await clickTextAlternative('確認', OPERATOR_CONFIRM_TEXTS, '確認選擇', 8);
+  if (confirmed) {
+    log('✅ 角色選擇已確認');
+    await sleep(2000);
+    return true;
+  }
+
+  log('未找到確認按鈕，嘗試點擊螢幕中央...', 'warn');
+  await input.click(960, 540);
+  await sleep(2000);
+  const retry = await clickTextAlternative('確認', OPERATOR_CONFIRM_TEXTS, '確認選擇 (二次)', 5);
+  if (retry) {
+    log('✅ 角色選擇已確認 (二次)');
+    await sleep(2000);
+    return true;
+  }
+
+  log('角色選擇階段可能已跳過', 'warn');
+  return false;
+}
+
+async function handlePostMatch() {
+  log('\n--- 結算畫面處理 (Post-Match Results) ---');
+  await sleep(3000);
+  await dismissAllDialogs(20);
+
+  const screen = vision.captureScreen();
+  if (!screen || screen.width <= 800) {
+    log('⚠ 遊戲可能尚未回到大廳');
+    return false;
+  }
+
+  const lobbyTexts = ['開始匹配', '戰術撤離', '兵種', '倉庫', '商店', '大廳', '任務'];
+  for (const text of lobbyTexts) {
+    try {
+      const result = await vision.findTextOnScreen(text, null, { fuzzy: true });
+      if (result.found) {
+        log(`✅ 已返回大廳 (偵測到「${text}」)`);
+        await sleep(2000);
+        return true;
+      }
+    } catch (e) {}
+  }
+
+  log('嘗試按 Escape 返回...', 'warn');
+  await input.pressKey('Escape');
+  await sleep(2000);
+  await dismissAllDialogs(10);
+  return true;
+}
+
+async function waitForMatchFound() {
+  log('\n--- 等待匹配成功 ---');
+  const deadline = Date.now() + MATCH_WAIT_TIMEOUT;
+
+  const matchFoundTexts = [
+    '已找到匹配', '匹配成功', 'Match Found',
+    '接受', 'Accept', '確認',
+    '進入', 'Enter',
+  ];
+
+  let prevHash = simpleHash(vision.captureScreen()?.data || '');
+
+  while (Date.now() < deadline) {
+    try {
+      const screen = vision.captureScreen();
+      if (screen && screen.data) {
+        const currentHash = simpleHash(screen.data);
+        const similarity = prevHash ? hashSimilarity(prevHash, currentHash) : 0;
+
+        if (similarity < 0.7) {
+          log(`  畫面變化偵測到 (相似度 ${(similarity * 100).toFixed(0)}%)`);
+
+          for (const text of matchFoundTexts) {
+            try {
+              const result = await vision.findTextOnScreen(text);
+              if (result.found) {
+                log(`✅ 匹配成功! 偵測到「${text}」, 點擊接受`);
+                await input.click(result.x, result.y);
+                await sleep(2000);
+                return true;
+              }
+            } catch (e) {}
+          }
+
+          const detectResult = await vision.findTextOnScreen('角色', null, { fuzzy: true });
+          if (detectResult.found) {
+            log('✅ 已進入角色選擇畫面');
+            return true;
+          }
+        }
+        prevHash = currentHash;
+      }
+    } catch (e) {}
+
+    const elapsed = Math.round((Date.now() - (deadline - MATCH_WAIT_TIMEOUT)) / 1000);
+    if (elapsed > 0 && elapsed % 30 === 0) log(`  ⏳ 匹配等待中... ${elapsed}s / ${MATCH_WAIT_TIMEOUT / 1000}s`);
+    await sleep(2000);
+  }
+
+  log('⚠ 匹配等待超時，取消匹配', 'warn');
+  try {
+    await clickTextWithRetry('取消', null, '取消匹配', 5);
+  } catch (e) {
+    log('無法取消匹配，嘗試 Escape', 'warn');
+    await input.pressKey('Escape');
+    await sleep(2000);
+  }
+  throw new Error(`匹配超時 (${MATCH_WAIT_TIMEOUT / 1000} 秒)`);
+}
+
+async function waitForLoading() {
+  log('\n--- 等待載入完成 ---');
+  const deadline = Date.now() + LOADING_TIMEOUT;
+  let loadingDetected = false;
+  const loadingTexts = ['載入', 'Loading', '加載', '地圖', 'Map'];
+
+  while (Date.now() < deadline) {
+    try {
+      const screen = vision.captureScreen();
+      if (!screen || !screen.data) { await sleep(2000); continue; }
+
+      if (!loadingDetected) {
+        for (const text of loadingTexts) {
+          try {
+            const result = await vision.findTextOnScreen(text);
+            if (result.found) { loadingDetected = true; log(`✅ 載入畫面已偵測 (「${text}」)`); break; }
+          } catch (e) {}
+        }
+      }
+
+      if (loadingDetected) {
+        const currentHash = simpleHash(screen.data);
+        if (lastScreenHash && hashSimilarity(lastScreenHash, currentHash) > 0.92) {
+          log('✅ 載入畫面消失，遊戲已開始');
+          await sleep(5000);
+          return true;
+        }
+        lastScreenHash = currentHash;
+      }
+    } catch (e) {}
+    await sleep(3000);
+  }
+
+  log('⚠ 載入等待超時', 'warn');
+  return false;
+}
+
+async function findAllLootUIElements() {
+  const results = [];
+
+  const pickupTriggers = [
+    '拾取', '取', 'Loot', 'Take', '撿', '拿',
+    '拾取全部', '全部拾取', 'Loot All', '快速拾取',
+    '收取', 'Collect', 'Collect All', '全部收取',
+  ];
+
+  const seen = new Set();
+  for (const term of pickupTriggers) {
+    try {
+      const textResults = await vision.findAllText(null, { fuzzy: true });
+      for (const item of textResults) {
+        const textLower = (item.text || '').toLowerCase();
+        const termLower = term.toLowerCase();
+
+        const isMatch = textLower.includes(termLower) || termLower.includes(textLower);
+        if (!isMatch) continue;
+
+        const key = `${Math.round(item.x / 20)},${Math.round(item.y / 20)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+
+        results.push({
+          text: item.text,
+          x: item.x,
+          y: item.y,
+          confidence: item.confidence || 0,
+        });
+      }
+    } catch (e) {}
+  }
+
+  return results;
+}
+
+async function findAllItemNames() {
+  const itemIndicators = [
+    'x1', 'x2', 'x3', 'x4', 'x5',
+    '普通', '稀有', '精良', '史詩', '傳說',
+    'Common', 'Rare', 'Epic', 'Legendary',
+    '武器', '裝備', '配件', '彈藥', '醫療',
+    'Weapon', 'Armor', 'Attachment', 'Ammo', 'Med',
+    '戰術', '道具', '容器', '箱子', '盒',
+    'Chest', 'Box', 'Container', '背包', 'Bag',
+  ];
+
+  const found = [];
+  try {
+    const allText = await vision.findAllText(null, { fuzzy: true });
+    for (const item of allText) {
+      const text = (item.text || '').trim();
+      if (!text || text.length < 2) continue;
+
+      const isItem = itemIndicators.some(ind =>
+        text.toLowerCase().includes(ind.toLowerCase())
+      );
+
+      if (text.startsWith('x') || text.match(/^[xX]\d+$/)) continue;
+
+      if (isItem || text.length >= 3) {
+        found.push({ text, x: item.x, y: item.y });
+      }
+    }
+  } catch (e) {}
+
+  return found.filter((item, idx, self) =>
+    idx === self.findIndex(i =>
+      Math.abs(i.x - item.x) < 30 && Math.abs(i.y - item.y) < 30
+    )
+  );
+}
+
+async function detectAndPickupAll(maxCycles = 5) {
+  log('  執行全面拾取掃描...');
+  let totalPicked = 0;
+
+  for (let cycle = 0; cycle < maxCycles; cycle++) {
+    let pickedAny = false;
+
+    const lootButtons = await findAllLootUIElements();
+    if (lootButtons.length > 0) {
+      for (const btn of lootButtons) {
+        log(`    點擊拾取按鈕: 「${btn.text}」 @ (${btn.x}, ${btn.y})`);
+        await input.click(btn.x, btn.y);
+        await sleep(300 + Math.random() * 300);
+        pickedAny = true;
+        totalPicked++;
+      }
+      await sleep(1000);
+      continue;
+    }
+
+    const openUiBtn = await scanForSingleText(['全部拾取', '拾取全部', 'Loot All', 'Collect All', '快速拾取', '全部收取']);
+    if (openUiBtn) {
+      log(`    一鍵拾取: 「${openUiBtn.text}」`);
+      await input.click(openUiBtn.x, openUiBtn.y);
+      await sleep(1000);
+      pickedAny = true;
+      totalPicked++;
+      continue;
+    }
+
+    const itemNames = await findAllItemNames();
+    if (itemNames.length > 0) {
+      const uiw = 1920;
+      const uih = 1080;
+      const lootRegion = { x: Math.round(uiw * 0.45), y: Math.round(uih * 0.15), w: Math.round(uiw * 0.50), h: Math.round(uih * 0.70) };
+
+      for (const item of itemNames) {
+        if (item.x < lootRegion.x || item.x > lootRegion.x + lootRegion.w) continue;
+        if (item.y < lootRegion.y || item.y > lootRegion.y + lootRegion.h) continue;
+
+        log(`    偵測到物品: 「${item.text}」 @ (${item.x}, ${item.y}), 點擊拾取`);
+        await input.click(item.x, item.y + 20);
+        await sleep(200 + Math.random() * 300);
+        await input.click(item.x, item.y + 20);
+        await sleep(300);
+        pickedAny = true;
+        totalPicked++;
+      }
+      if (pickedAny) {
+        await sleep(1000);
+        continue;
+      }
+    }
+
+    if (!pickedAny) {
+      if (cycle === 0) log('    未偵測到可拾取物品');
+      else log(`    拾取掃描完成 (${cycle} 輪, 共 ${totalPicked} 次點擊)`);
+      return totalPicked;
+    }
+
+    await sleep(500);
+  }
+
+  log(`    達到最大掃描輪數, 共 ${totalPicked} 次點擊`);
+  return totalPicked;
+}
+
+async function scanForSingleText(searchTerms) {
+  for (const term of searchTerms) {
+    try {
+      const result = await vision.findTextOnScreen(term, null, { fuzzy: true });
+      if (result.found) return { text: term, x: result.x, y: result.y };
+    } catch (e) {}
+  }
+  return null;
+}
+
+async function openAndLootContainer() {
+  input.pressKey('F');
+  await sleep(1000);
+
+  const openTerms = ['開啟', 'Open', '搜', 'Search', '容器', 'Container', '箱子', 'Chest'];
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const result = await scanForSingleText(openTerms);
+    if (result) {
+      log(`  互動按鈕: 「${result.text}」 @ (${result.x}, ${result.y})`);
+      await input.click(result.x, result.y);
+      await sleep(800);
+      return true;
+    }
+    await sleep(500);
+  }
+  return false;
+}
+
+async function lootAllFromCurrentUI() {
+  let total = 0;
+
+  await sleep(500);
+
+  total += await detectAndPickupAll(5);
+
+  const collectBtn = await scanForSingleText(['全部拾取', '拾取全部', 'Loot All', 'Collect All', '快速拾取', '全部收取']);
+  if (collectBtn) {
+    log(`  點擊一鍵拾取: 「${collectBtn.text}」`);
+    await input.click(collectBtn.x, collectBtn.y);
+    await sleep(1500);
+    total += 10;
+  }
+
+  await sleep(500);
+
+  const retryItems = await findAllItemNames();
+  if (retryItems.length > 5) {
+    log(`  仍有 ${retryItems.length} 個物品, 再次拾取`);
+    total += await detectAndPickupAll(3);
+  }
+
+  return total;
+}
+
+async function interactAndLoot() {
+  const opened = await openAndLootContainer();
+  await sleep(500);
+
+  if (opened) {
+    const picked = await lootAllFromCurrentUI();
+    log(`  本輪拾取操作完成, 點擊 ${picked} 次`);
+    return picked > 0;
+  }
+
+  const quickLoot = await detectAndPickupAll(3);
+  return quickLoot > 0;
+}
+
+async function openInventoryAndCollectAll() {
+  input.pressKey('Tab');
+  await sleep(1500);
+
+  const total = await detectAndPickupAll(4);
+
+  input.pressKey('Tab');
+  await sleep(500);
+  return total;
+}
+
+async function navigateToward(targetX, targetY, durationMs = MOVE_STEP_MS) {
+  const screen = vision.captureScreen();
+  const w = screen?.width || 1920;
+  const h = screen?.height || 1080;
+  const cx = w / 2;
+  const cy = h / 2;
+
+  const dx = targetX - cx;
+  const dy = targetY - cy;
+
+  if (Math.abs(dx) > 50) {
+    input.mouseMoveRelative(Math.round(dx * 0.3), 0);
+    await sleep(100);
+  }
+
+  if (durationMs > 0) {
+    input.keyDown(input.VK.W);
+    await sleep(durationMs);
+    input.keyUp(input.VK.W);
+  }
+}
+
+async function lookAround() {
+  const angles = [-300, 300, -200, 200, 0];
+  for (const angle of angles) {
+    input.mouseMoveRelative(angle, Math.round((Math.random() - 0.5) * 100));
+    await sleep(400 + Math.random() * 400);
+  }
+}
+
+async function exploreLootZone(zone) {
+  log(`  探索搜刮點: ${zone.display} (風險: ${zone.risk})`);
+  const points = zone.points || [];
+
+  for (const point of points) {
+    log(`    前往: ${point.label} @ (${point.x}, ${point.y})`);
+    await navigateToward(point.x, point.y, 2000 + Math.random() * 2000);
+    await sleep(500);
+
+    for (let cycle = 0; cycle < LOOT_SEARCH_CYCLES; cycle++) {
+      const didLoot = await interactAndLoot();
+      await sleep(INTERACT_COOLDOWN);
+
+      if (didLoot) {
+        await input.pressKey('Tab');
+        await sleep(1000);
+        await detectAndPickupAll(4);
+        input.pressKey('Tab');
+        await sleep(500);
+        break;
+      }
+
+      input.mouseMoveRelative(100 + Math.round(Math.random() * 200), Math.round((Math.random() - 0.5) * 150));
+      await sleep(500);
+    }
+
+    const moreItems = await findAllItemNames();
+    if (moreItems.length > 3) {
+      log(`    仍有 ${moreItems.length} 個物品在畫面中, 繼續拾取...`);
+      await detectAndPickupAll(3);
+    }
+  }
+
+  await lookAround();
+  await sleep(1000);
+}
+
+async function sprintAndMove(direction, durationMs) {
+  input.keyDown(input.VK.SHIFT);
+  await input.moveWASD(direction, durationMs);
+  input.keyUp(input.VK.SHIFT);
+}
+
+async function randomExplore(durationMs) {
+  const start = Date.now();
+  while (Date.now() - start < durationMs) {
+    const dirs = ['forward', 'forward', 'left', 'right'];
+    const dir = dirs[Math.floor(Math.random() * dirs.length)];
+    const dur = 1000 + Math.random() * 3000;
+    await sprintAndMove(dir, dur);
+    input.mouseMoveRelative(Math.round((Math.random() - 0.5) * 400), Math.round((Math.random() - 0.5) * 100));
+    await sleep(500);
+    await interactAndLoot();
+    await sleep(1000);
+  }
+}
+
+async function navigateToNearestExtraction(extractions, currentX, currentY) {
+  if (!extractions || extractions.length === 0) {
+    log('  無撤離點資料，隨機移動尋找撤離點', 'warn');
+    await randomExplore(30000);
+    return;
+  }
+
+  const nearest = extractions[0];
+  log(`  導航至撤離點: ${nearest.display}`);
+
+  for (let i = 0; i < 5; i++) {
+    await navigateToward(960, 1080, 3000 + Math.random() * 3000);
+    input.mouseMoveRelative(Math.round((Math.random() - 0.5) * 300), Math.round((Math.random() - 0.5) * 100));
+    await sleep(1000);
+  }
+
+  log('  嘗試與撤離點互動...');
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const didLoot = await interactAndLoot();
+    await sleep(1500);
+
+    const extractTexts = ['撤離', 'Extract', '逃脫', '撤離點', '互動撤離'];
+    for (const text of extractTexts) {
+      try {
+        const result = await vision.findTextOnScreen(text, null, { fuzzy: true });
+        if (result.found) {
+          log(`  發現撤離提示「${text}」, 點擊`);
+          await input.click(result.x, result.y);
+          await sleep(1000);
+        }
+      } catch (e) {}
+    }
+
+    input.mouseMoveRelative(50, 0);
+    await sleep(500);
+
+    if (attempt > 0 && attempt % 3 === 0) {
+      log(`  繞行尋找撤離點 (嘗試 ${attempt + 1})`);
+      input.keyDown(input.VK.A);
+      await sleep(2000);
+      input.keyUp(input.VK.A);
+    }
+  }
+
+  log('  撤離操作完成，等待結算...');
+}
+
+async function handleDeathOrResult() {
+  log('  檢查是否已陣亡或結算...');
+  const deathTexts = ['陣亡', '死亡', '淘汰', 'Eliminated', 'KIA', '倒地'];
+  const resultTexts = ['結算', '排名', 'Result', 'Summary', '獎勵', 'Rewards'];
+
+  for (const texts of [deathTexts, resultTexts]) {
+    for (const text of texts) {
+      try {
+        const result = await vision.findTextOnScreen(text, null, { fuzzy: true });
+        if (result.found) {
+          log(`  偵測到「${text}」`);
+          return true;
+        }
+      } catch (e) {}
+    }
+  }
+  return false;
+}
+
+async function playMatch(lootZones, extractions, strategy) {
+  log('\n--- 局內自動操作 (In-Game Gameplay) ---');
+
+  await sleep(5000);
+
+  if (strategy.priority === 'mission') {
+    log('任務優先模式: 快速搜刮後撤離');
+    await exploreLootZone(lootZones[0]);
+    await navigateToNearestExtraction(extractions, 960, 540);
+    return;
+  }
+
+  const isAggressive = strategy.priority === 'max_value';
+  const isSafe = strategy.priority === 'safety';
+  const maxTime = isAggressive ? 900000 : isSafe ? 300000 : 600000;
+  const startTime = Date.now();
+
+  log(`計劃拜訪 ${lootZones.length} 個搜刮點, 最大時間 ${Math.round(maxTime / 60000)} 分鐘`);
+
+  for (let zoneIndex = 0; zoneIndex < lootZones.length; zoneIndex++) {
+    if (Date.now() - startTime > maxTime) {
+      log(`⏰ 已達最大局內時間, 停止搜刮`);
+      break;
+    }
+
+    const zone = lootZones[zoneIndex];
+    log(`\n  搜刮點 ${zoneIndex + 1}/${lootZones.length}: ${zone.display}`);
+
+    await exploreLootZone(zone);
+
+    const elapsed = Math.round((Date.now() - startTime) / 1000);
+    log(`  已花費 ${elapsed}s, 剩餘 ${Math.round((maxTime - (Date.now() - startTime)) / 60000)} 分鐘`);
+
+    if (await handleDeathOrResult()) {
+      log('  偵測到陣亡/結算, 結束局內操作');
+      return;
+    }
+
+    if (zoneIndex < lootZones.length - 1) {
+      const travelTime = 3000 + Math.random() * 5000;
+      log(`  移動至下一個搜刮點...`);
+      input.keyDown(input.VK.W);
+      await sleep(travelTime);
+      input.keyUp(input.VK.W);
+      await sleep(1000);
+    }
+  }
+
+  log('\n--- 前往撤離點 ---');
+  await navigateToNearestExtraction(extractions, 960, 540);
+}
+
+let stopRequested = false;
+let sessionStats = {
+  total_matches: 0,
+  successful_matches: 0,
+  failed_matches: 0,
+  total_play_time: 0,
+  start_time: null,
 };
+
+function requestStop() {
+  stopRequested = true;
+  log('⏹ 收到停止請求, 將在當前對局結束後停止循環', 'warn');
+}
+
+function resetStopFlag() {
+  stopRequested = false;
+}
+
+async function ensureInLobby(config) {
+  log('確認是否在大廳...');
+  const lobbyIndicators = ['開始匹配', '戰術撤離', '兵種', '倉庫', '商店', '任務', '大廳'];
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const screen = vision.captureScreen();
+    if (!screen || screen.width <= 800) {
+      log(`  螢幕不可用 (${attempt + 1}/10)`, 'warn');
+      await sleep(3000);
+      continue;
+    }
+    for (const text of lobbyIndicators) {
+      try {
+        const result = await vision.findTextOnScreen(text, null, { fuzzy: true });
+        if (result.found) {
+          log(`✅ 已確認在大廳 (偵測到「${text}」)`);
+          await dismissAllDialogs(5);
+          return true;
+        }
+      } catch (e) {}
+    }
+    log(`  等待大廳畫面... (${attempt + 1}/10)`);
+    await sleep(3000);
+  }
+
+  log('⚠ 無法確認大廳狀態, 嘗試 Escape 返回', 'warn');
+  for (let i = 0; i < 3; i++) {
+    await input.pressKey('Escape');
+    await sleep(2000);
+    await dismissAllDialogs(5);
+    for (const text of lobbyIndicators) {
+      try {
+        const result = await vision.findTextOnScreen(text, null, { fuzzy: true });
+        if (result.found) {
+          log(`✅ Escape 後返回大廳`);
+          return true;
+        }
+      } catch (e) {}
+    }
+  }
+  return false;
+}
+
+async function recoverFromError(config) {
+  log('\n--- 錯誤恢復程序 ---', 'warn');
+  await dismissAllDialogs(10);
+  for (let i = 0; i < 5; i++) {
+    await input.pressKey('Escape');
+    await sleep(1500);
+  }
+  const inLobby = await ensureInLobby(config);
+  if (inLobby) {
+    log('✅ 錯誤恢復成功, 已返回大廳');
+    return true;
+  }
+  log('⚠ 錯誤恢復: 嘗試重新啟動遊戲程序', 'warn');
+  try {
+    const { killProcesses } = require('../process');
+    killProcesses();
+    log('遊戲程序已終止, 等待重新就緒...');
+    await sleep(10000);
+  } catch (e) {
+    log(`終止程序失敗: ${e.message}`, 'error');
+  }
+  return false;
+}
+
+async function checkGameAlive() {
+  try {
+    const { detectGameHealth } = require('../screenshot');
+    const health = await detectGameHealth();
+    if (!health.process_alive) {
+      log('⚠ 遊戲程序已終止', 'warn');
+      return false;
+    }
+    return true;
+  } catch (e) {
+    const screen = vision.captureScreen();
+    return screen && screen.width > 800;
+  }
+}
 
 async function run(config = {}) {
   const mapTarget = config.map || 'zero_dam';
   const difficultyTarget = config.difficulty || '普通模式';
+  const missionId = config.mission || 'tactical_evac';
+  const lootStrategy = config.loot_strategy || 'speed';
+  const maxRisk = config.max_risk || 'medium';
+
+  const mapInfo = maps.getMap(mapTarget);
+  if (!mapInfo) throw new Error(`未知地圖: ${mapTarget}`);
+
+  const diffInfo = maps.getDifficultyInfo(mapTarget, difficultyTarget);
+  const mission = maps.getMission(mapTarget, missionId) || maps.getDefaultMission(mapTarget);
+  const lootZones = maps.getLootZones(mapTarget, lootStrategy, maxRisk);
+  const extractions = maps.getExtractions(mapTarget);
+  const strategy = maps.LOOT_STRATEGIES[lootStrategy] || maps.LOOT_STRATEGIES.speed;
 
   matchCount++;
   const antiStuck = config.anti_stuck_enabled !== false;
 
-  log('=== Delta Force 自動匹配流程 v2.1 (防卡死+隨機休息) ===');
-  log(`目標地圖: ${MATCH_FLOW.MAP_SELECTION.maps[mapTarget]?.display || mapTarget}`);
-  log(`目標難度: ${difficultyTarget}`);
-  log(`本輪第 ${matchCount} 局`);
+  log('');
+  log('╔══════════════════════════════════════════════╗');
+  log(`║  第 ${String(matchCount).padStart(3)} 局  |  ${mapInfo.display}  |  ${difficultyTarget.padEnd(8)}  ║`);
+  log(`║  ${mission.display.padEnd(12)} | ${strategy.display.padEnd(10)} | ${lootZones.length} 個搜刮點    ║`);
+  log('╚══════════════════════════════════════════════╝');
 
   log('\n--- Phase 1: 等待遊戲就緒 ---');
   await waitForGameReady(config.gameReadyTimeout || 90000);
   await input.sleep(3000);
 
-  // Start stuck detection once game is loaded
   if (antiStuck) {
-    log('啟動防卡死偵測...');
     startStuckDetection(null);
   }
 
+  const matchStartTime = Date.now();
+
   try {
-    log('\n--- Phase 2: 進入戰術撤離 ---');
-    try {
-      await clickTextWithRetry(MATCH_FLOW.ENTER_TACTICAL_EVAC.menu, null, '戰術撤離');
-    } catch (e) {
-      log(`標準點擊戰術撤離失敗，嘗試替代文字...`, 'warn');
-      let found = false;
-      for (const alt of MATCH_FLOW.ENTER_TACTICAL_EVAC.alternatives) {
-        try {
-          await clickTextWithRetry(alt, null, alt, 5);
-          found = true;
-          break;
-        } catch (e2) { /* continue */ }
-      }
-      if (!found) throw new Error(`無法找到戰術撤離選項 (已嘗試所有替代方案)`);
+    log('\n--- Phase 2: 清除殘留彈窗 ---');
+    await dismissAllDialogs(5);
+
+    log('\n--- Phase 3: 選擇模式 ---');
+    const menuFound = await clickTextAlternative(mission.display, mission.ocr_text, mission.display);
+    if (!menuFound) {
+      log(`嘗試直接點擊主選單「${mapInfo.display}」替代方案...`, 'warn');
+      const altFound = await clickTextAlternative(mapInfo.display, mapInfo.alternatives, mapInfo.display, MAX_RETRY);
+      if (!altFound) throw new Error(`無法進入模式選單 (已嘗試所有方案)`);
     }
     await input.sleep(3000);
 
-    log('\n--- Phase 3: 地圖選擇 ---');
-    const mapInfo = MATCH_FLOW.MAP_SELECTION.maps[mapTarget];
-    if (!mapInfo) throw new Error(`未知地圖: ${mapTarget}`);
-
-    try {
-      await clickTextWithRetry(mapInfo.display, null, mapInfo.display);
-    } catch (e) {
-      log(`標準點擊地圖名稱失敗，嘗試替代文字...`, 'warn');
-      let found = false;
-      for (const alt of mapInfo.alternatives) {
-        try {
-          await clickTextWithRetry(alt, null, alt, 5);
-          found = true;
-          break;
-        } catch (e2) { /* continue */ }
-      }
-      if (!found) throw new Error(`無法找到地圖「${mapInfo.display}」(已嘗試所有替代方案)`);
-    }
+    log('\n--- Phase 4: 地圖選擇 ---');
+    const mapFound = await clickTextAlternative(mapInfo.display, mapInfo.alternatives, mapInfo.display);
+    if (!mapFound) throw new Error(`無法找到地圖「${mapInfo.display}」(已嘗試所有替代方案)`);
     await input.sleep(2000);
 
-    log('\n--- Phase 4: 難度選擇 ---');
-    const lastClickPos = { x: 960, y: 540 };
-    const diffRegion = {
-      x: Math.max(0, lastClickPos.x - 350),
-      y: Math.max(0, lastClickPos.y + 50),
-      w: 500,
-      h: 350,
-    };
-
-    for (const forbidden of MATCH_FLOW.DIFFICULTY_SELECTION.forbidden) {
-      const check = await findTextFlexible(forbidden, { region: diffRegion, maxRetries: 3 });
-      if (check.found) {
-        throw new Error(`安全中斷：偵測到「${forbidden}」`);
-      }
-      log(`校驗通過：「${forbidden}」未出現`);
+    log('\n--- Phase 5: 難度選擇 ---');
+    const region = { x: 300, y: 200, w: 650, h: 400 };
+    if (diffInfo && diffInfo.forbidden) {
+      throw new Error(`安全中斷：${difficultyTarget} 已被管理員禁用`);
     }
-
+    for (const forbiddenDiff of Object.values(mapInfo.difficulties).filter(d => d.forbidden)) {
+      const check = await findTextFlexible(forbiddenDiff.display, { region, maxRetries: 3 });
+      if (check.found) throw new Error(`安全中斷：偵測到禁用難度「${forbiddenDiff.display}」`);
+    }
     try {
-      await clickTextWithRetry(difficultyTarget, diffRegion, difficultyTarget);
+      const diffTexts = diffInfo ? diffInfo.ocr_text : [difficultyTarget];
+      await findAndClickCandidates(diffTexts, region, difficultyTarget);
+      log(`難度選擇完成: ${difficultyTarget}`);
     } catch (e) {
       log(`無法直接點擊「${difficultyTarget}」，嘗試模糊點擊...`, 'warn');
-      const candidates = await vision.findAllText(diffRegion);
-      log(`畫面中找到文字: ${candidates.map(c => c.text).join(', ')}`, 'warn');
-      const match = candidates.find(c => c.text.includes('普通') || c.text.includes('Normal'));
+      const candidates = await vision.findAllText(region);
+      const match = candidates.find(c =>
+        difficultyTarget.includes(c.text) || c.text.includes(difficultyTarget) ||
+        c.text.includes('普通') || c.text.includes('Normal'));
       if (match) {
         log(`模糊匹配找到: "${match.text}" @ (${match.x},${match.y})`);
         await input.click(match.x, match.y);
         await input.sleep(POST_CLICK_DELAY);
       } else {
         log(`無法找到難度選項，嘗試區域中心點擊...`, 'warn');
-        await input.click(diffRegion.x + diffRegion.w / 2, diffRegion.y + diffRegion.h / 2);
+        await input.click(region.x + region.w / 2, region.y + region.h / 2);
         await input.sleep(1000);
       }
     }
     await input.sleep(1500);
 
-    log('\n--- Phase 5: 安全反向校驗 ---');
-    const fullScreenCheck = { x: 0, y: 0, w: 1920, h: 1080 };
-    let safetyPassed = true;
-    for (const warning of MATCH_FLOW.SAFETY_CHECKS) {
-      try {
-        await verifyTextAbsent(warning, fullScreenCheck, warning);
-      } catch (e) {
-        safetyPassed = false;
-        log(`安全校驗攔截: ${e.message}`, 'error');
-        throw e;
-      }
-    }
-    if (safetyPassed) log('所有安全校驗通過，畫面乾淨');
+    log('\n--- Phase 6: 安全反向校驗 ---');
+    await scanSafetyChecks(mapInfo.safety_checks, { x: 0, y: 0, w: 1920, h: 1080 });
 
-    log('\n--- Phase 6: 開始匹配 ---');
+    log('\n--- Phase 7: 開始匹配 ---');
     try {
-      await clickTextWithRetry(MATCH_FLOW.START_BUTTON, null, '開始匹配');
+      await clickTextWithRetry(mapInfo.start_button, null, '開始匹配');
     } catch (e) {
       log(`無法直接找到「開始匹配」，嘗試二次確認...`, 'warn');
       await input.sleep(3000);
       try {
-        await clickTextWithRetry(MATCH_FLOW.START_BUTTON, null, '開始匹配', 8);
+        await clickTextWithRetry(mapInfo.start_button, null, '開始匹配', 8);
       } catch (e2) {
         log(`最終嘗試: 點擊螢幕中央...`, 'warn');
         await input.click(960, 540);
         await input.sleep(2000);
         try {
-          await clickTextWithRetry('匹配', null, '匹配', 3);
+          await findAndClickCandidates(['匹配', '開始', 'Join'], null, '匹配');
         } catch (e3) {
           throw new Error(`無法完成匹配 (所有嘗試均失敗)`);
         }
       }
     }
 
-    log('\n=== 匹配請求已送出 ===');
-
-    // Perform random idle after match starts (simulating human waiting)
     if (config.random_idle_enabled && matchCount > 0) {
       const shortWait = 30 + Math.floor(Math.random() * 90);
       log(`匹配中，等待 ${shortWait} 秒模擬真人操作...`);
       await sleep(shortWait * 1000);
     }
 
-    return { success: true, map: mapInfo.display, difficulty: difficultyTarget, match_count: matchCount };
+    await waitForMatchFound();
+    await selectOperator();
+    await waitForLoading();
+    await playMatch(lootZones, extractions, strategy);
+    await handlePostMatch();
+    await dismissAllDialogs(10);
+
+    const matchDuration = Math.round((Date.now() - matchStartTime) / 1000);
+
+    sessionStats.total_matches++;
+    sessionStats.successful_matches++;
+    sessionStats.total_play_time += matchDuration;
+
+    return {
+      success: true,
+      map: mapInfo.display,
+      difficulty: difficultyTarget,
+      mission: mission.display,
+      loot_strategy: strategy.display,
+      match_count: matchCount,
+      duration_sec: matchDuration,
+      session: { ...sessionStats },
+    };
   } finally {
     stopStuckDetection();
   }
 }
 
 async function main(config = {}) {
-  try {
-    vision.cleanup();
-    const result = await run(config);
-    vision.cleanup();
+  const maxMatches = config.max_matches || 0;
+  const maxRuntimeMin = config.max_runtime_min || 0;
+  const autoRestart = config.auto_restart !== false;
 
-    // Perform random idle after match completes (in lobby)
-    if (config.random_idle_enabled) {
-      await performRandomIdle(config);
+  stopRequested = false;
+  sessionStats = {
+    total_matches: 0,
+    successful_matches: 0,
+    failed_matches: 0,
+    total_play_time: 0,
+    start_time: new Date().toISOString(),
+  };
+
+  log('');
+  log('╔══════════════════════════════════════════════════════╗');
+  log('║       Delta Force 自動化循環 v3.0 啟動              ║');
+  log('╠══════════════════════════════════════════════════════╣');
+  log(`║  地圖: ${(config.map || 'zero_dam').padEnd(20)}                ║`);
+  log(`║  難度: ${(config.difficulty || '普通模式').padEnd(20)}            ║`);
+  log(`║  任務: ${(config.mission || '預設').padEnd(20)}                  ║`);
+  log(`║  策略: ${(config.loot_strategy || 'speed').padEnd(20)}           ║`);
+  log(`║  最大對局: ${(maxMatches > 0 ? maxMatches + ' 局' : '無限制').padEnd(14)}         ║`);
+  log(`║  最長運行: ${(maxRuntimeMin > 0 ? maxRuntimeMin + ' 分鐘' : '無限制').padEnd(14)}       ║`);
+  log('╚══════════════════════════════════════════════════════╝');
+  log('');
+
+  let consecutiveErrors = 0;
+  const maxConsecutiveErrors = 5;
+  const startTime = Date.now();
+
+  while (!stopRequested) {
+    if (maxMatches > 0 && sessionStats.total_matches >= maxMatches) {
+      log(`✅ 已達到最大對局數 (${maxMatches} 局), 停止循環`);
+      break;
     }
 
-    return result;
-  } catch (err) {
-    log(`腳本失敗: ${err.message}`, 'error');
-    vision.cleanup();
-    stopStuckDetection();
-    if (err.message.includes('安全校驗失敗') || err.message.includes('安全中斷')) {
-      log('⚠ 安全事件已記錄，建議檢查遊戲畫面', 'error');
+    if (maxRuntimeMin > 0) {
+      const elapsedMin = (Date.now() - startTime) / 60000;
+      if (elapsedMin >= maxRuntimeMin) {
+        log(`✅ 已達到最大運行時間 (${maxRuntimeMin} 分鐘), 停止循環`);
+        break;
+      }
     }
-    throw err;
+
+    const alive = await checkGameAlive();
+    if (!alive) {
+      log('⚠ 遊戲程序未運行, 等待自動恢復...', 'warn');
+      const { killProcesses } = require('../process');
+      killProcesses();
+      await sleep(15000);
+      consecutiveErrors++;
+      if (consecutiveErrors >= maxConsecutiveErrors) {
+        log('❌ 連續錯誤次數過多, 停止循環', 'error');
+        break;
+      }
+      continue;
+    }
+
+    const inLobby = await ensureInLobby(config);
+    if (!inLobby) {
+      log('⚠ 不在大廳, 嘗試恢復...', 'warn');
+      const recovered = await recoverFromError(config);
+      if (!recovered) {
+        consecutiveErrors++;
+        if (consecutiveErrors >= maxConsecutiveErrors) {
+          log('❌ 無法恢復大廳狀態, 停止循環', 'error');
+          break;
+        }
+        await sleep(10000);
+        continue;
+      }
+    }
+
+    consecutiveErrors = 0;
+
+    try {
+      const result = await run(config);
+      log(`✅ 第 ${result.match_count} 局完成 (${result.duration_sec}s)`);
+
+      if (config.random_idle_enabled) {
+        await performRandomIdle(config);
+      }
+    } catch (err) {
+      sessionStats.total_matches++;
+      sessionStats.failed_matches++;
+      log(`❌ 第 ${matchCount} 局失敗: ${err.message}`, 'error');
+      consecutiveErrors++;
+      stopStuckDetection();
+
+      const skipRecovery = err.message.includes('安全校驗失敗') || err.message.includes('安全中斷');
+      if (skipRecovery) {
+        log('⚠ 安全事件, 暫停循環 60 秒', 'error');
+        await sleep(60000);
+        consecutiveErrors = 0;
+      }
+
+      if (consecutiveErrors >= maxConsecutiveErrors) {
+        log('❌ 連續 ${maxConsecutiveErrors} 次錯誤, 停止循環', 'error');
+        break;
+      }
+
+      const recovered = await recoverFromError(config);
+      if (!recovered) {
+        log('⚠ 無法恢復, 等待 30 秒後重試...', 'warn');
+        await sleep(30000);
+      }
+    }
+
+    if (stopRequested) break;
+
+    const remainingMatches = maxMatches > 0 ? maxMatches - sessionStats.total_matches : -1;
+    const elapsedMin = Math.round((Date.now() - startTime) / 60000);
+    const remainingMin = maxRuntimeMin > 0 ? maxRuntimeMin - elapsedMin : -1;
+    const rate = elapsedMin > 0 ? Math.round(sessionStats.total_matches / elapsedMin * 60) : 0;
+
+    log('');
+    log(`📊 目前進度: ${sessionStats.total_matches} 局完成 | ${sessionStats.successful_matches} 成功 | ${sessionStats.failed_matches} 失敗 | ${elapsedMin} 分鐘運行 | ${rate} 局/小時`);
+    if (remainingMatches > 0) log(`   剩餘: ${remainingMatches} 局`);
+    if (remainingMin > 0) log(`   剩餘時間: ${remainingMin} 分鐘`);
+
+    vision.cleanup();
   }
+
+  const totalElapsed = Math.round((Date.now() - startTime) / 1000);
+  const finalRate = totalElapsed > 0 ? Math.round(sessionStats.total_matches / totalElapsed * 3600) : 0;
+
+  log('');
+  log('╔══════════════════════════════════════════════╗');
+  log('║           循環已結束                         ║');
+  log('╠══════════════════════════════════════════════╣');
+  log(`║  總對局: ${String(sessionStats.total_matches).padStart(4)}                    ║`);
+  log(`║  成功:   ${String(sessionStats.successful_matches).padStart(4)}                    ║`);
+  log(`║  失敗:   ${String(sessionStats.failed_matches).padStart(4)}                    ║`);
+  log(`║  運行時間: ${String(Math.round(totalElapsed / 60)).padStart(4)} 分鐘               ║`);
+  log(`║  效率:   ${String(finalRate).padStart(4)} 局/小時               ║`);
+  log('╚══════════════════════════════════════════════╝');
+
+  vision.cleanup();
+  stopStuckDetection();
+
+  return {
+    success: sessionStats.successful_matches > 0,
+    session: sessionStats,
+    total_elapsed_sec: totalElapsed,
+    matches_per_hour: finalRate,
+  };
 }
 
-module.exports = { main, setLogCallback, run, MATCH_FLOW };
+const MATCH_FLOW = {
+  ENTER_TACTICAL_EVAC: { menu: '戰術撤離', alternatives: ['戰術', '撤離', 'tactical'] },
+  MAP_SELECTION: { maps: maps.MAPS },
+  DIFFICULTY_SELECTION: {
+    allowed: maps.getAllowedDifficulties('zero_dam'),
+    forbidden: ['機密模式', '絕密模式'],
+  },
+  SAFETY_CHECKS: maps.MAPS.zero_dam.safety_checks,
+  START_BUTTON: '開始匹配',
+};
+
+module.exports = { main, setLogCallback, run, requestStop, resetStopFlag, MATCH_FLOW, maps };

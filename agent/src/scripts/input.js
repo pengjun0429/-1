@@ -68,6 +68,76 @@ function pressKey(key) {
   execSync(`powershell -NoProfile -Command "${ps.replace(/"/g, '\\"')}"`, { timeout: 5000 });
 }
 
+function keyDown(virtualKeyCode) {
+  const ps = `
+    $sig = @'
+    [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+    '@
+    $type = Add-Type -MemberDefinition $sig -Name "Keyboard" -Namespace "Win32" -PassThru
+    $type::keybd_event(${virtualKeyCode}, 0, 0, [UIntPtr]::Zero)
+  `;
+  execSync(`powershell -NoProfile -Command "${ps.replace(/"/g, '\\"')}"`, { timeout: 5000 });
+}
+
+function keyUp(virtualKeyCode) {
+  const ps = `
+    $sig = @'
+    [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+    '@
+    $type = Add-Type -MemberDefinition $sig -Name "Keyboard" -Namespace "Win32" -PassThru
+    $type::keybd_event(${virtualKeyCode}, 0, 0x0002, [UIntPtr]::Zero)
+  `;
+  execSync(`powershell -NoProfile -Command "${ps.replace(/"/g, '\\"')}"`, { timeout: 5000 });
+}
+
+const VK = {
+  W: 0x57, A: 0x41, S: 0x53, D: 0x44,
+  SHIFT: 0x10, CTRL: 0x11, SPACE: 0x20,
+  F: 0x46, TAB: 0x09, M: 0x4D, ESCAPE: 0x1B,
+  E: 0x45, Q: 0x51, R: 0x52, T: 0x54,
+  Z: 0x5A, X: 0x58, C: 0x43, B: 0x42,
+  ONE: 0x31, TWO: 0x32, THREE: 0x33, FOUR: 0x34, FIVE: 0x35,
+};
+
+async function holdKey(virtualKeyCode, durationMs) {
+  keyDown(virtualKeyCode);
+  await new Promise(r => setTimeout(r, durationMs));
+  keyUp(virtualKeyCode);
+}
+
+async function moveWASD(direction, durationMs) {
+  const keyMap = { forward: VK.W, back: VK.S, left: VK.A, right: VK.D };
+  const key = keyMap[direction];
+  if (key == null) throw new Error(`Unknown direction: ${direction}`);
+  await holdKey(key, durationMs);
+}
+
+async function moveToward(angle, durationMs) {
+  const keyMap = { forward: VK.W, back: VK.S, left: VK.A, right: VK.D };
+  let keys = [];
+  if (angle >= -22.5 && angle < 22.5) keys = [VK.W];
+  else if (angle >= 22.5 && angle < 67.5) keys = [VK.W, VK.D];
+  else if (angle >= 67.5 && angle < 112.5) keys = [VK.D];
+  else if (angle >= 112.5 && angle < 157.5) keys = [VK.S, VK.D];
+  else if (angle >= 157.5 || angle < -157.5) keys = [VK.S];
+  else if (angle >= -157.5 && angle < -112.5) keys = [VK.S, VK.A];
+  else if (angle >= -112.5 && angle < -67.5) keys = [VK.A];
+  else if (angle >= -67.5 && angle < -22.5) keys = [VK.W, VK.A];
+
+  for (const k of keys) keyDown(k);
+  await new Promise(r => setTimeout(r, durationMs));
+  for (const k of keys) keyUp(k);
+}
+
+function mouseMoveRelative(dx, dy) {
+  const ps = `
+    Add-Type -AssemblyName System.Windows.Forms
+    $pos = [System.Windows.Forms.Cursor]::Position
+    [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(($pos.X + ${Math.round(dx)}), ($pos.Y + ${Math.round(dy)}))
+  `;
+  execSync(`powershell -NoProfile -Command "${ps.replace(/"/g, '\\"')}"`, { timeout: 5000 });
+}
+
 function sleep(ms) {
   return new Promise(r => setTimeout(r, ms));
 }
@@ -75,4 +145,5 @@ function sleep(ms) {
 module.exports = {
   moveMouse, click, clickAndWait, clickTextPosition,
   getScreenSize, typeText, pressKey, sleep,
+  keyDown, keyUp, holdKey, moveWASD, moveToward, mouseMoveRelative, VK,
 };
