@@ -1,0 +1,89 @@
+const express = require('express');
+const http = require('http');
+const cors = require('cors');
+const path = require('path');
+const rateLimit = require('express-rate-limit');
+const { setupWebSocket } = require('./ws-handler');
+const { authMiddleware, generateFirstRunToken } = require('./auth');
+const { UserModel, TaskModel, AgentModel } = require('./db');
+const logger = require('./logger');
+
+const accountsRouter = require('./routes/accounts');
+const agentsRouter = require('./routes/agents');
+const tasksRouter = require('./routes/tasks');
+const authRouter = require('./routes/auth');
+const rotationsRouter = require('./routes/rotations');
+
+const app = express();
+const server = http.createServer(app);
+
+app.use(cors());
+app.use(express.json({ limit: '100mb' }));
+app.use(express.urlencoded({ extended: true }));
+
+// Rate limiter for auth endpoints (5 attempts per minute per IP)
+const authLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 5,
+  message: { error: 'Too many attempts, please try again later' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+// Public routes (no auth required) with rate limiting
+app.use('/api/auth', authLimiter, authRouter);
+app.get('/api/health', (req, res) => {
+  res.json({ status: 'ok', timestamp: new Date().toISOString(), version: '2.0.0' });
+});
+app.get('/ws', (req, res) => {
+  res.status(400).json({
+    error: '需要 WebSocket 協定',
+    hint: '請使用 ws:// 或 wss:// 連線，不要用 http://',
+  });
+});
+app.use('/api/web', express.static(path.join(__dirname, '..', '..', 'web')));
+app.get('/', (req, res) => res.redirect('/api/web/'));
+
+// Auth middleware for API routes
+app.use('/api', authMiddleware);
+
+// Protected API routes
+app.use('/api/accounts', accountsRouter);
+app.use('/api/agents', agentsRouter);
+app.use('/api/tasks', tasksRouter);
+app.use('/api/rotations', rotationsRouter);
+
+// Initialization
+const users = UserModel.list();
+if (users.length === 0) {
+  const bcrypt = require('bcryptjs');
+  const hash = bcrypt.hashSync('lun3721', 10);
+  UserModel.create({ username: 'lun', password_hash: hash });
+  logger.info('Default admin user created (lun / lun3721)');
+}
+
+const tokens = generateFirstRunToken();
+
+// Crash recovery: mark orphaned IN_PROGRESS tasks as FAILED
+const recovered = TaskModel.recoverOrphaned();
+if (recovered > 0) logger.info(`Crash recovery: ${recovered} tasks marked FAILED`);
+
+// Setup heartbeat checker
+setInterval(() => {
+  AgentModel.checkHeartbeat();
+}, 15000);
+
+// Setup WebSocket
+setupWebSocket(server);
+
+const PORT = process.env.PORT || 3721;
+server.listen(PORT, () => {
+  logger.info(`========================================`);
+  logger.info(` Delta Automation Server v2.0`);
+  logger.info(` Port:      ${PORT}`);
+  logger.info(` Web UI:    http://localhost:${PORT}/api/web/`);
+  logger.info(` WS:        ws://0.0.0.0:${PORT}`);
+  logger.info(` JWT Token: ${tokens.jwt}`);
+  logger.info(` API Token: ${tokens.api_token}`);
+  logger.info(`========================================`);
+});

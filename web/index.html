@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Delta Console</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="loginPage" class="login-page">
+  <div class="login-card">
+    <div class="login-logo">Δ</div>
+    <div class="login-title">Delta Console</div>
+    <div class="login-subtitle">自動化控制平台</div>
+    <div class="login-error" id="loginError"></div>
+    <div class="login-field" style="display:none" id="setupField">
+      <label>設定管理員密碼</label>
+      <input type="password" id="setupPass" placeholder="新密碼">
+    </div>
+    <div class="login-field" id="regUserField" style="display:none">
+      <label>使用者名稱</label>
+      <input type="text" id="regUser" placeholder="3 個字元以上">
+    </div>
+    <div class="login-field" id="regPassField" style="display:none">
+      <label>密碼</label>
+      <input type="password" id="regPass" placeholder="4 個字元以上">
+    </div>
+    <div class="login-field" id="regInviteField" style="display:none">
+      <label>邀請碼</label>
+      <input type="password" id="regInvite" placeholder="請輸入邀請碼">
+    </div>
+    <div class="login-field" id="loginUserField">
+      <label>使用者名稱</label>
+      <input type="text" id="loginUser" placeholder="admin">
+    </div>
+    <div class="login-field" id="loginPassField">
+      <label>密碼</label>
+      <input type="password" id="loginPass" placeholder="••••••••">
+    </div>
+    <button class="btn btn-primary btn-block" id="loginBtn" onclick="handleLogin()">登入</button>
+    <button class="btn btn-block" id="registerBtn" onclick="handleRegister()" style="display:none">註冊</button>
+    <div style="margin-top:12px;font-size:11px;color:#4b5563">
+      <span id="toggleAuthText">還沒有帳號？</span>
+      <a href="#" id="toggleAuthLink" onclick="toggleAuthMode()" style="color:#3b82f6;text-decoration:none">註冊</a>
+    </div>
+  </div>
+</div>
+
+<div id="app" style="display:none">
+  <!-- TOP SUMMARY BAR -->
+  <div id="topBar" class="top-bar">
+    <div class="top-bar-left">
+      <span class="top-logo">Δ CONSOLE</span>
+      <span class="top-version">v2.0</span>
+    </div>
+    <div class="top-bar-center" id="summaryBar">
+      <div class="summary-block block-green" id="sumOnline">在線設備: 0 台</div>
+      <div class="summary-block block-yellow" id="sumBusy">遊戲中: 0 帳</div>
+      <div class="summary-block block-red" id="sumError">異常數: 0 處</div>
+    </div>
+    <div class="top-bar-right">
+      <span class="ws-status" id="wsStatus">
+        <span class="dot" id="wsDot"></span>
+        <span id="wsLabel">離線</span>
+      </span>
+      <span id="userLabel" style="font-size:11px;color:#9ca3af;margin:0 8px"></span>
+      <button class="btn btn-tiny" onclick="handleLogout()">登出</button>
+    </div>
+  </div>
+
+  <div id="appBody" class="app-body">
+    <!-- LEFT: DEVICE MATRIX -->
+    <div id="devicePanel" class="device-panel">
+      <div class="device-toolbar">
+        <div class="toolbar-left">
+          <button class="btn btn-sm" onclick="selectAll()">全選</button>
+          <button class="btn btn-sm" onclick="deselectAll()">清除</button>
+          <button class="btn btn-sm" onclick="selectReady()">選閒置</button>
+          <span class="badge-sm" id="selectedCount">0</span>
+          <span class="badge-sm" id="nodeCount">0 台</span>
+        </div>
+        <div class="toolbar-right">
+          <label class="filter-label"><input type="checkbox" id="filterReadyOnlyGrid" onchange="renderNodes()"> 僅在線</label>
+          <button class="btn btn-sm" onclick="showMatrixPairing()">配對</button>
+        </div>
+      </div>
+      <div id="nodeGrid" class="node-grid"></div>
+    </div>
+
+    <!-- RIGHT: BATCH PANEL -->
+    <div id="batchPanel" class="batch-panel">
+      <div class="panel-section">
+        <div class="panel-title">❶ 選取設備</div>
+        <div class="panel-hint">勾選上方設備，或按全選/選閒置</div>
+      </div>
+      <div class="panel-section">
+        <div class="panel-title">❷ 指派操作</div>
+        <div class="panel-row">
+          <select id="batchAccount" class="panel-select"><option value="">— 帳號 —</option></select>
+          <button class="btn btn-green" onclick="batchAssignAccount()" id="btnBatchAccount">指派</button>
+        </div>
+        <div class="panel-row">
+          <input type="text" id="batchScript" class="panel-input" placeholder="farm.js" value="farm.js">
+        </div>
+        <div class="panel-row panel-row-2col">
+          <select id="batchMap" class="panel-select">
+            <option value="zero_dam">零號大壩</option>
+            <option value="long_zone">長弓溪谷</option>
+            <option value="space_city">太空都市</option>
+          </select>
+          <select id="batchDifficulty" class="panel-select">
+            <option value="普通模式">普通模式</option>
+            <option value="機密模式" disabled>機密模式</option>
+          </select>
+        </div>
+        <div class="panel-row">
+          <button class="btn btn-launch" onclick="batchLaunch()" id="btnBatchLaunch">發動批量啟動</button>
+        </div>
+        <div class="panel-row">
+          <button class="btn btn-stop" onclick="batchStop()" id="btnBatchStop">緊急全體停止</button>
+        </div>
+      </div>
+      <div class="panel-section panel-log-section">
+        <div class="panel-title">日誌</div>
+        <div class="panel-log" id="batchLog"><div class="log-empty">就緒</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- NAV FOOTER -->
+  <div id="navBar" class="nav-bar">
+    <button class="nav-btn active" data-view="dashboard"><span>◆</span> 儀表板</button>
+    <button class="nav-btn" data-view="accounts"><span>◈</span> 帳號庫</button>
+    <button class="nav-btn" data-view="tasks"><span>▶</span> 任務佇列</button>
+    <button class="nav-btn" data-view="rotations"><span>↻</span> 排程輪替</button>
+    <button class="nav-btn" data-view="groups"><span>⊞</span> 群組配對</button>
+  </div>
+</div>
+
+<!-- SUB-VIEWS (hidden by default, shown via nav) -->
+<div id="subViews" style="display:none">
+  <section id="view-accounts" class="sub-view">
+    <div class="sub-header">
+      <h2>帳號庫</h2>
+      <div class="sub-actions">
+        <button class="btn btn-sm" onclick="showAddAccount()">+ 新增帳號</button>
+        <label class="filter-label"><input type="checkbox" id="filterReadyOnly" onchange="renderAccounts()"> 僅就緒</label>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr>
+          <th>角色</th><th>平台</th><th>狀態</th><th>群組</th><th>設備</th><th>對局/收益</th><th>憑證</th><th>登入</th><th></th>
+        </tr></thead>
+        <tbody id="accountsBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="view-rotations" class="sub-view">
+    <div class="sub-header">
+      <h2>排程輪替</h2>
+      <div class="sub-actions">
+        <button class="btn btn-sm" onclick="showAddRotation()">+ 新增輪替</button>
+      </div>
+    </div>
+    <div id="rotationList" class="rotation-list"></div>
+  </section>
+
+  <section id="view-tasks" class="sub-view">
+    <div class="sub-header">
+      <h2>任務佇列</h2>
+      <div class="sub-actions">
+        <select id="taskFilter" class="task-filter" onchange="renderTasks()">
+          <option value="">全部</option><option value="IN_PROGRESS">進行中</option><option value="PENDING">佇列</option>
+          <option value="SUCCESS">成功</option><option value="FAILED">失敗</option>
+        </select>
+        <span class="badge-sm" id="taskCount">0</span>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr>
+          <th>ID</th><th>帳號</th><th>設備</th><th>腳本</th><th>地圖</th><th>狀態</th><th>收益</th><th>訊息</th><th>時間</th>
+        </tr></thead>
+        <tbody id="tasksBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="view-groups" class="sub-view">
+    <div class="sub-header"><h2>群組管理 & 矩陣配對</h2></div>
+    <div class="group-grid">
+      <div class="group-panel">
+        <div class="group-panel-header">
+          <span>帳號群組</span>
+          <input id="newAccGroup" placeholder="新群組名稱" class="group-input">
+          <button class="btn btn-sm" onclick="createAccountGroup()">+</button>
+        </div>
+        <div class="group-list" id="accGroupList"></div>
+      </div>
+      <div class="group-panel">
+        <div class="group-panel-header">
+          <span>設備群組</span>
+          <input id="newDevGroup" placeholder="新群組名稱" class="group-input">
+          <button class="btn btn-sm" onclick="createDeviceGroup()">+</button>
+        </div>
+        <div class="group-list" id="devGroupList"></div>
+      </div>
+    </div>
+    <div class="sub-header" style="margin-top:12px"><h2>配對矩陣</h2></div>
+    <div id="matrixContainer" class="table-wrap" style="overflow:auto">
+      <div class="empty-state">請建立群組後進行配對</div>
+    </div>
+    <div style="margin-top:8px">
+      <button class="btn btn-launch" onclick="executeMatrixPairing()">⚡ 執行矩陣配對</button>
+      <span id="matrixResult" class="matrix-result"></span>
+    </div>
+  </section>
+</div>
+
+<!-- Modals -->
+<div class="modal-overlay" id="modalOverlay" onclick="if(event.target===this)closeModal()">
+  <div class="modal" onclick="event.stopPropagation()">
+    <div class="modal-header">
+      <h3 id="modalTitle">詳細</h3>
+      <button class="modal-close" onclick="closeModal()">✕</button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+  </div>
+</div>
+
+<!-- Login Progress Modal -->
+<div class="modal-overlay" id="loginModalOverlay">
+  <div class="modal" style="max-width:460px">
+    <div class="modal-header">
+      <h3 id="loginModalTitle">連線登入中...</h3>
+      <button class="modal-close" onclick="closeLoginModal()">✕</button>
+    </div>
+    <div class="modal-body" id="loginModalBody">
+      <div id="loginProgress"></div>
+      <div id="loginResult" style="margin-top:12px;font-size:12px;color:#6b7280;display:none"></div>
+      <div class="form-actions" id="loginModalActions" style="display:none">
+        <button class="btn btn-primary" onclick="closeLoginModal()">關閉</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="js/config.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
