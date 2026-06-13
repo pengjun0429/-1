@@ -160,25 +160,56 @@ function stopScreenshots() {
 function startCrashDialogWatcher() {
   crashDialogInterval = setInterval(async () => {
     try {
-      const found = await screenshot.findCrashDialog();
-      if (found) {
-        console.log(`[Agent ${NODE_ID}] Crash dialog detected, dismissing...`);
-        await screenshot.dismissCrashDialog(found);
+      const crashedInstances = [];
+      for (let i = 0; i < MAX_INSTANCES; i++) {
+        if (getInstance(i).taskId) crashedInstances.push(i);
+      }
+
+      const dialogs = await screenshot.findCrashDialogs();
+      if (dialogs && dialogs.length > 0) {
+        console.log(`[Agent ${NODE_ID}] ${dialogs.length} crash dialog(s) detected, dismissing...`);
+        const dismissed = await screenshot.dismissCrashDialogs();
+        if (dismissed > 0) console.log(`[Agent ${NODE_ID}] Dismissed ${dismissed} crash dialog(s)`);
         await new Promise(r => setTimeout(r, 2000));
-        let crashedInstance = -1;
-        for (let i = 0; i < MAX_INSTANCES; i++) {
-          if (getInstance(i).taskId) { crashedInstance = i; break; }
+
+        const health = await screenshot.detectGameHealth();
+        if (!health.process_alive || health.dialogs > 0) {
+          console.log(`[Agent ${NODE_ID}] Game process dead or dialogs remain, force killing...`);
+          killProcesses();
         }
-        if (crashedInstance >= 0) {
-          send({
-            type: MessageTypes.TASK_RESULT,
-            payload: { task_id: getInstance(crashedInstance).taskId, stage: AgentStages.STAGE_CRASH_RECOVERY, success: false, error_message: 'Game crashed, initiating recovery', instance_index: crashedInstance },
-          });
-          getInstance(crashedInstance).taskId = null;
+
+        for (const i of crashedInstances) {
+          if (getInstance(i).taskId) {
+            send({
+              type: MessageTypes.TASK_RESULT,
+              payload: { task_id: getInstance(i).taskId, stage: AgentStages.STAGE_CRASH_RECOVERY, success: false, error_message: 'Game crashed, initiating recovery', instance_index: i },
+            });
+            getInstance(i).taskId = null;
+          }
         }
         startFullRotationCycle();
+        return;
       }
-    } catch (e) {}
+
+      const health = await screenshot.detectGameHealth();
+      if (health.crash || (!health.process_alive && crashedInstances.length > 0)) {
+        console.log(`[Agent ${NODE_ID}] Process health check: crash=${health.crash} alive=${health.process_alive} dialogs=${health.dialogs}`);
+        if (!health.process_alive) {
+          for (const i of crashedInstances) {
+            if (getInstance(i).taskId) {
+              send({
+                type: MessageTypes.TASK_RESULT,
+                payload: { task_id: getInstance(i).taskId, stage: AgentStages.STAGE_CRASH_RECOVERY, success: false, error_message: 'Game process died', instance_index: i },
+              });
+              getInstance(i).taskId = null;
+            }
+          }
+          startFullRotationCycle();
+        }
+      }
+    } catch (e) {
+      console.error(`[Agent ${NODE_ID}] Crash watcher error: ${e.message}`);
+    }
   }, CRASH_DIALOG_CHECK_INTERVAL);
 }
 
